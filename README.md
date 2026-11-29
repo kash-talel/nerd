@@ -7,3 +7,6 @@
 <p align="center">
   <em>Under production.</em>
 </p>
+
+Small encrypted payloads between air-gapped machines, over sound. The protocol is being
+specified first: see [`docs/spec/protocol.md`](docs/spec/protocol.md).

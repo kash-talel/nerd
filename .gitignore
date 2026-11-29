@@ -1,0 +1,7 @@
+/target
+# Claude Code local state and /issue worktrees
+.claude/settings.local.json*
+.claude/worktrees/
+.claude/build-slots/
+.claude/scheduled_tasks.lock
+.env*
