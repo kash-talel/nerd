@@ -1,0 +1,47 @@
+{
+  "id": "nerd",
+  "description": "nerd., a Rust CLI/TUI that sends small encrypted payloads between air-gapped machines over sound (FSK modulation, Reed-Solomon FEC, XChaCha20-Poly1305), where security matters",
+  "compatNotes": "frames and recorded test vectors from earlier protocol versions",
+  "ciSummary": "cargo fmt, clippy and cargo test on a clean Windows runner, and cargo deny on Linux",
+  "ciRetryJob": "",
+  "models": { "default": "claude-sonnet-5.5", "high": "claude-opus-5.5", "docs": "gemini-4-hydrogen" },
+  "review": {
+    "labels": ["crypto", "protocol", "fec", "severity:critical", "severity:high", "review-required"],
+    "titleWords": ["Crypto", "Protocol", "Frame", "FEC", "Handoff", "Release", "CI", "Pipeline", "Security"],
+    "opusLabels": ["crypto", "protocol"],
+    "sensitivePrefixes": [
+      "src/crypto/", "src/frame/", "src/protocol/", "src/fec/", "src/handoff/",
+      "Cargo.toml", "Cargo.lock", "deny.toml", "fuzz/", "tests/vectors/",
+      ".github/", ".claude/", ".cargo/", "docs/spec/", "SECURITY.md", "CLAUDE.md"
+    ],
+    "highRiskLabels": ["crypto", "protocol", "severity:critical", "severity:high"],
+    "highRiskTitleWords": ["Crypto", "Protocol", "Frame", "Handoff", "Security", "Release", "CI", "Pipeline"],
+    "highRiskPrefixes": ["src/crypto/", "src/frame/", "src/protocol/", "src/handoff/", "docs/spec/", ".github/"],
+    "spotCheckOneIn": 4
+  },
+  "selfcheck": {
+    "mustBeSensitive": [
+      "src/crypto/aead.rs", "src/frame/parse.rs", "src/protocol/mod.rs", "src/fec/rs.rs", "src/handoff/mod.rs",
+      "Cargo.toml", "Cargo.lock", "deny.toml", "fuzz/fuzz_targets/frame.rs", "tests/vectors/v1.wav",
+      ".cargo/config.toml", "docs/spec/protocol.md", "SECURITY.md"
+    ],
+    "mustBeRoutine": ["README.md", "src/tui/waterfall.rs", "src/lib.rs"],
+    "coverage": []
+  },
+  "verify": {
+    "env": "",
+    "steps": [
+      { "name": "cargo fmt --check", "cmd": "cargo fmt --check", "filter": "head" },
+      { "name": "cargo clippy", "cmd": "cargo clippy --all-targets --message-format=short -- -D warnings", "filter": "clippy" },
+      { "name": "cargo test", "cmd": "cargo test -q", "filter": "rust-test" }
+    ],
+    "quickTest": { "cmd": "cargo test -q {filter}", "filter": "rust-test" }
+  },
+  "worktree": {
+    "shared": [],
+    "slot": { "path": "target", "max": 3, "pool": ".claude/build-slots", "clearOnLease": [], "warmMarker": "debug" },
+    "ignoreDirty": []
+  },
+  "agy": { "blockedPrefixes": [".cargo/", "docs/spec/"], "blockedFiles": [] },
+  "hydrogen": { "secretPatterns": [] }
+}

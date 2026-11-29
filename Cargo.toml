@@ -1,0 +1,19 @@
+[package]
+name = "nerd"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Acoustic air-gap transceiver: small encrypted payloads over sound"
+license = "MIT"
+repository = "https://github.com/kash-talel/nerd"
+publish = false
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
