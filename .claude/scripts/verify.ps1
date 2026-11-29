@@ -33,8 +33,11 @@ if ($v.env) {
 
 function Get-ChangedPaths {
     $a = @(Invoke-Quiet { git diff --name-only origin/main...HEAD })
+    if ($LASTEXITCODE -ne 0) { $a += '<git-failed>' }   # fail closed: no docs-only skip
     $b = @(Invoke-Quiet { git diff --name-only HEAD })
+    if ($LASTEXITCODE -ne 0) { $b += '<git-failed>' }   # fail closed: no docs-only skip
     $c = @(Invoke-Quiet { git ls-files --others --exclude-standard })
+    if ($LASTEXITCODE -ne 0) { $c += '<git-failed>' }   # fail closed: no docs-only skip
     return @($a + $b + $c | Where-Object { $_ } | Select-Object -Unique)
 }
 
@@ -56,7 +59,7 @@ function Select-Excerpt([string]$filter, [string[]]$o) {
             if ($i -ge 0) { return $o[$i..($o.Count - 1)] }
             return $o | Where-Object { $_ -match '^error|FAILED|panicked' }
         }
-        '^context:(\d+):(.+)$' { $n = [int]$Matches[1]; $rx = $Matches[2]; return $o | Select-String -Pattern $rx -Context 0, $n | ForEach-Object { $_.ToString() } }
+        '^context:(\d+):(.+)$' { $n = [int]$Matches[1]; $rx = $Matches[2]; return $o | Select-String -Pattern $rx -Context 0, $n | ForEach-Object { $_.ToString() -split "`r?`n" } }
         '^regex:(.+)$' { $rx = $Matches[1]; return $o | Where-Object { $_ -match $rx } }
     }
     return @()
