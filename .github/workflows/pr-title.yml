@@ -1,8 +1,8 @@
 name: PR title
 
-# Squash-merge titles feed release-please, so they must be Conventional Commits.
+# Squash-merge titles become the commit history on main, so they must be Conventional Commits.
 # Its own workflow (not ci.yml) so that editing a PR title re-runs only this check, without
-# rebuilding the app.
+# rebuilding the crate.
 
 on:
   pull_request:

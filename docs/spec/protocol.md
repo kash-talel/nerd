@@ -15,7 +15,9 @@ large transfers, streaming.
 ## Layers (sender side; the receiver runs them in reverse)
 1. **Payload**: type (password, TOTP, key, command, raw) + label + bytes.
 2. **Encryption**: XChaCha20-Poly1305, 24-byte random nonce. Associated data = the frame header.
-3. **Framing**: header (magic, `PROTOCOL_VERSION`, mode, flags, length) + ciphertext + tag.
+3. **Framing**: header (magic, `PROTOCOL_VERSION`, mode, flags, length, 24-byte nonce) + ciphertext + tag.
+   The nonce travels in the header, so it is covered by the associated data; the length field
+   counts ciphertext + tag only.
 4. **FEC**: Reed-Solomon over the framed bytes, interleaved so a burst error spreads out.
 5. **Modulation**: FSK/MFSK symbols; audible band ~1.2–4.8 kHz, near-ultrasonic ~18.5–20.5 kHz.
 6. **Sync**: a preamble (chirp or Barker sequence) so the receiver finds the frame start.

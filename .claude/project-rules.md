@@ -31,7 +31,8 @@ None installed yet. Name Rust, DSP or ratatui skills that would have helped on t
 `crypto`, `protocol`, `fec`, `dsp`, `tui`, `handoff`, `testing`.
 
 ## Environment
-No prefix needed: plain `cargo` commands. `cargo` lives in `%USERPROFILE%\.cargo\bin`.
+Plain `cargo` commands. `cargo` lives in `%USERPROFILE%\.cargo\bin`; verify.ps1 adds it to PATH
+through `.claude/scripts/env.ps1` (dot-source that first if a shell cannot find `cargo`).
 
 ## Review checklist
 - **Untrusted input**: everything decoded from audio is attacker-controlled (anyone in the room

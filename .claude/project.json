@@ -10,26 +10,26 @@
     "titleWords": ["Crypto", "Protocol", "Frame", "FEC", "Handoff", "Release", "CI", "Pipeline", "Security"],
     "opusLabels": ["crypto", "protocol"],
     "sensitivePrefixes": [
-      "src/crypto/", "src/frame/", "src/protocol/", "src/fec/", "src/handoff/",
-      "Cargo.toml", "Cargo.lock", "deny.toml", "fuzz/", "tests/vectors/",
+      "src/crypto", "src/frame", "src/protocol", "src/fec", "src/handoff",
+      "src/lib.rs", "Cargo.toml", "Cargo.lock", "deny.toml", "clippy.toml", "fuzz/", "tests/vectors/",
       ".github/", ".claude/", ".cargo/", "docs/spec/", "SECURITY.md", "CLAUDE.md"
     ],
     "highRiskLabels": ["crypto", "protocol", "severity:critical", "severity:high"],
     "highRiskTitleWords": ["Crypto", "Protocol", "Frame", "Handoff", "Security", "Release", "CI", "Pipeline"],
-    "highRiskPrefixes": ["src/crypto/", "src/frame/", "src/protocol/", "src/handoff/", "docs/spec/", ".github/"],
+    "highRiskPrefixes": ["src/crypto", "src/frame", "src/protocol", "src/handoff", "docs/spec/", ".github/"],
     "spotCheckOneIn": 4
   },
   "selfcheck": {
     "mustBeSensitive": [
-      "src/crypto/aead.rs", "src/frame/parse.rs", "src/protocol/mod.rs", "src/fec/rs.rs", "src/handoff/mod.rs",
+      "src/crypto/aead.rs", "src/frame/parse.rs", "src/protocol/mod.rs", "src/fec/rs.rs", "src/handoff/mod.rs", "src/crypto.rs", "src/frame.rs", "src/lib.rs",
       "Cargo.toml", "Cargo.lock", "deny.toml", "fuzz/fuzz_targets/frame.rs", "tests/vectors/v1.wav",
       ".cargo/config.toml", "docs/spec/protocol.md", "SECURITY.md"
     ],
-    "mustBeRoutine": ["README.md", "src/tui/waterfall.rs", "src/lib.rs"],
+    "mustBeRoutine": ["README.md", "src/tui/waterfall.rs"],
     "coverage": []
   },
   "verify": {
-    "env": "",
+    "env": ".claude/scripts/env.ps1",
     "steps": [
       { "name": "cargo fmt --check", "cmd": "cargo fmt --check", "filter": "head" },
       { "name": "cargo clippy", "cmd": "cargo clippy --all-targets --message-format=short -- -D warnings", "filter": "clippy" },
