@@ -65,6 +65,11 @@ impl ReedSolomon {
         if k == 0 || k >= n || n > MAX_CODEWORD_LEN {
             return Err(InvalidParameters { n, k });
         }
+        Ok(Self::with_valid_parameters(n, k))
+    }
+
+    /// Like [`new`](Self::new), for constants of this crate that satisfy 0 < `k` < `n` ≤ 255.
+    pub(crate) fn with_valid_parameters(n: usize, k: usize) -> Self {
         let mut generator = vec![Gf256::ONE];
         let mut root = Gf256::ONE; // α⁰
         for _ in k..n {
@@ -72,10 +77,10 @@ impl ReedSolomon {
             generator = poly::mul(&generator, &[Gf256::ONE, root]);
             root *= Gf256::ALPHA;
         }
-        Ok(Self {
+        Self {
             data_len: k,
             generator_tail: generator.split_off(1),
-        })
+        }
     }
 
     /// The codeword for `data`: `data` itself, followed by the n − k parity bytes.
@@ -91,6 +96,11 @@ impl ReedSolomon {
                 actual: data.len(),
             });
         }
+        Ok(self.encode_valid_length(data))
+    }
+
+    /// Like [`encode`](Self::encode), for a caller that has already cut the data into k bytes.
+    pub(crate) fn encode_valid_length(&self, data: &[u8]) -> Vec<u8> {
         // data(x) · xⁿ⁻ᵏ: the data, then a zero in place of each parity byte.
         let mut work: Vec<Gf256> = data
             .iter()
@@ -100,7 +110,7 @@ impl ReedSolomon {
         poly::divide_in_place(&mut work, &self.generator_tail);
         // The division left the quotient where the data was; only the remainder is needed.
         let parity = work.iter().skip(self.data_len).map(|c| c.value());
-        Ok(data.iter().copied().chain(parity).collect())
+        data.iter().copied().chain(parity).collect()
     }
 
     /// Repairs `received` in place if at most (n − k) / 2 of its bytes are wrong, wherever they are.
