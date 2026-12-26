@@ -12,7 +12,7 @@ and interview questions. Then read the chapters by number.
 A chapter is added by the issue that builds its part, so most of them do not exist yet. File names
 below become links when the chapter lands.
 
-### 10: GF(256) (`10-galois-fields.md`, [#15](https://github.com/kash-talel/nerd/issues/15))
+### 10: GF(256) ([`10-galois-fields.md`](10-galois-fields.md), [#15](https://github.com/kash-talel/nerd/issues/15))
 
 Reed-Solomon does arithmetic on bytes, and ordinary arithmetic does not stay inside a byte. GF(256)
 is a set of rules for adding, multiplying and dividing the 256 byte values so that every result is
