@@ -18,10 +18,11 @@ Reed-Solomon does arithmetic on bytes, and ordinary arithmetic does not stay ins
 is a set of rules for adding, multiplying and dividing the 256 byte values so that every result is
 again a byte and every division by a non-zero byte works.
 
-### 11: Reed-Solomon (`11-reed-solomon.md`, [#16](https://github.com/kash-talel/nerd/issues/16), [#17](https://github.com/kash-talel/nerd/issues/17))
+### 11: Reed-Solomon ([`11-reed-solomon.md`](11-reed-solomon.md), [#16](https://github.com/kash-talel/nerd/issues/16), [#17](https://github.com/kash-talel/nerd/issues/17))
 
 How a few extra bytes let the receiver find and repair wrong ones. Part 1 covers how the sender
-computes the extra bytes; part 2 covers how the receiver locates the wrong bytes and fixes them.
+computes the extra bytes; part 2 (not written yet) covers how the receiver locates the wrong bytes
+and fixes them.
 
 ### 12: Erasures and interleaving (`12-erasures-and-interleaving.md`, [#18](https://github.com/kash-talel/nerd/issues/18), [#19](https://github.com/kash-talel/nerd/issues/19), [#31](https://github.com/kash-talel/nerd/issues/31))
 
