@@ -70,13 +70,15 @@ proptest! {
 ```
 
 - **Case count:** CI runs the default, 256 cases per property.
-- **Override:** `PROPTEST_CASES=10000 cargo test --workspace` runs a longer search. A test that uses
-  `ProptestConfig::with_cases` ignores the variable, so write `cases` only when a property is too slow
-  for 256, and say why.
-- With a fixed seed, more cases is how you search further. To try other inputs, change the constant
-  locally.
-- When a property fails, `proptest` saves the case under `proptest-regressions/`. Commit that file
-  with the fix, so the case is tried again on every run.
+- **Override:** `PROPTEST_CASES=10000 cargo test --workspace` runs a longer search. Write `cases` only
+  when a property is too slow for 256, and say why.
+- The `PROPTEST_*` variables win over the values in the code, `cases` and `with_cases` included. A
+  long search therefore also lifts the limit of a slow property: name the test you want to run.
+- With a fixed seed, more cases is how you search further. To try other inputs, set
+  `PROPTEST_RNG_SEED` to another number for one run. CI sets no `PROPTEST_*` variable.
+- When a property fails, `proptest` saves the case under `proptest-regressions/` (for a file in a
+  `tests/` folder: next to it, as `<name>.proptest-regressions`). Commit that file with the fix, so
+  the case is tried again on every run.
 
 ## Snapshots (`insta`)
 
@@ -87,6 +89,9 @@ next to the test.
 2. Review it: `cargo insta review` shows each difference and asks to accept or reject it. Install
    the tool once with `cargo install cargo-insta --locked`.
 3. Commit the `.snap` file with the code. `.snap.new` files are ignored by git.
+
+[`.cargo/config.toml`](../../.cargo/config.toml) sets `INSTA_WORKSPACE_ROOT`, so a test binary built
+in another worktree still reads the snapshots of the checkout it runs in. Keep it.
 
 Accept a snapshot only after reading it: it is the expected result from then on. A snapshot must not
 contain times, paths, addresses, `HashMap` iteration order or raw floats. It must never contain a

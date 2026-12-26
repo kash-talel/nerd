@@ -32,7 +32,7 @@ fn float_comparison_states_its_tolerance() {
 }
 
 proptest! {
-    // Struct update keeps the default case count, so `PROPTEST_CASES` still applies.
+    // Only the seed is fixed here. `PROPTEST_*` variables still override every field.
     #![proptest_config(ProptestConfig {
         rng_seed: RngSeed::Fixed(PROPTEST_SEED),
         ..ProptestConfig::default()
