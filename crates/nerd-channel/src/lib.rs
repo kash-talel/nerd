@@ -5,3 +5,6 @@
 //! chapter 20; `docs/learn/README.md` lists it.
 //!
 //! For tests and development tools only. Nothing is implemented yet.
+
+#[cfg(test)]
+mod conventions;

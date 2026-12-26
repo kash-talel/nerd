@@ -1,0 +1,8 @@
+---
+source: crates/nerd-channel/src/conventions.rs
+expression: "lines.join(\"\\n\")"
+---
+763b2ed2d0d1f0afde8e3f484f63d062
+cb228d2d9a8ae90fb2eaf9e70b0dfdf3
+b30445bb415613860d527f44870c1120
+883bf333511f4d510067c196fb808658

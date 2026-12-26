@@ -1,0 +1,4 @@
+# insta otherwise looks for snapshots in the checkout where the test binary was compiled. Worktrees
+# share build folders, so that can be another checkout, or one that no longer exists.
+[env]
+INSTA_WORKSPACE_ROOT = { value = "", relative = true }
