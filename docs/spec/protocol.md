@@ -20,7 +20,8 @@ without a terminator; multi-byte integers are big-endian; `BLAKE2s-256(m)` is un
 
 Everyone in the room hears every message and can replay it. We assume **every transfer is recorded
 forever**, so all secrecy and authenticity come from the cryptography below, never from distance
-or loudness.
+or loudness. The attackers and the remaining risks are described in full in
+[`security-model.md`](security-model.md).
 
 Non-goals: hiding that a transfer happened, large transfers, streaming, one-way sending
 ([#62](https://github.com/kash-talel/nerd/issues/62)), preventing jamming or live relaying of the
@@ -459,7 +460,7 @@ P2 and P3 for fixed inputs, a complete key file, and the examples in sections 2 
 | Header authentication | Version, profile and kind are in the prologue and in the pairing keys; flags must be zero; length is covered by the tag (section 5.1) |
 | Error behaviour | One opaque failure, no plaintext (section 9) |
 
-Moved to later issues: the word list (#40), final timing values (#41), the full threat model (#9),
+Moved to later issues: the word list (#40), final timing values (#41),
 one-way sending (#62), handing a record to another program (#61).
 
 ## Test obligations
