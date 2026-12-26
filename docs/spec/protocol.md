@@ -50,8 +50,12 @@ U+007F–U+009F), no line or paragraph separators (U+2028, U+2029) and no bidire
 (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069). A decoder MUST reject other text, never
 repair it.
 
+A **name** also has no space (U+0020) at its start or end, and none of these invisible characters:
+U+00AD, U+200B–U+200D, U+2060–U+2064, U+FEFF.
+
 *Note:* names and labels come from another machine and are shown in a terminal. Escape sequences or
-reversed text could otherwise fake what the user sees.
+reversed text could otherwise fake what the user sees. Different letters can still look alike, so the
+fingerprint, not the name, identifies a device.
 
 Example (test values, never a real key): the private key `11` × 32 has the public key
 `7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13` and the fingerprint
@@ -119,7 +123,12 @@ A save writes a new temporary file in the same directory (created exclusively, r
 user only: mode 0600 on Unix), flushes it to disk, then renames it over the old file; on Unix the
 directory is flushed too. An interrupted save leaves the old file intact. A change to the file MUST
 hold an exclusive lock from reading to renaming, so that two nerd processes cannot undo each
-other's change (for example, bring back a removed peer).
+other's change (for example, bring back a removed peer). The lock is taken on a separate, empty file
+`identity.nerdkey.lock` in the same directory, which is never renamed, replaced or deleted. The key
+file is opened only after the lock is held.
+
+*Note:* a lock on the key file itself would stay with the old file after a rename, and a second
+process could then save an outdated peer list.
 
 ### 3.5 Errors
 
@@ -192,8 +201,10 @@ confirms the key to the initiator; `mac` confirms it to the responder, over the 
    valid P3 follows. P2 already tells its hearer whether a guess was right, so an attacker who stays
    silent after P2 has still used an attempt. At most 3 different P2 messages exist per window.
 3. A P1 that has the wrong length, the wrong side byte or an invalid group element is ignored and
-   not counted. While the responder waits for P3 it ignores every P1 that differs from the one it
-   answered.
+   not counted. While the responder waits for P3, the identical P1 gets the
+   identical P2 (section 7). A different valid P1 ends the pending attempt as failed, and the
+   responder stops repeating its P2. The new P1 starts the next attempt, or closes the window if that
+   was the third. So a user who mistyped the code can try again at once.
 4. **The initiator evaluates exactly one P2 per run.** If it is invalid, the run fails. A new run
    needs a new action by the user; the program MUST NOT retry by itself.
 5. The responder checks `mac` in constant time and decrypts C_A. Any failure ends the attempt.
@@ -201,6 +212,9 @@ confirms the key to the initiator; `mac` confirms it to the responder, over the 
    key is all zeros. A key it has already paired is reported as the existing peer.
 7. After success **both screens show both fingerprints**, initiator first. A device stores the
    other's key only after its user confirms that the two screens match.
+   The received name is only a suggestion for the local name. If another peer already has it, the
+   user MUST choose a different one; a peer is never replaced silently. A device that already has
+   64 peers refuses to start pairing, before any sound is played.
 8. A wrong code, a changed message and a third party's message all give the same error: "pairing
    failed: wrong code or interference". It does not say which check failed.
 
@@ -264,7 +278,9 @@ header length needs no extra protection: a wrong length changes the bytes the ta
   forward secrecy is complete against listeners, but not against this active attacker.
 - Someone who has a device's private key can take that device's place towards its peers, as receiver
   and as sender. They cannot send forged records *to* that device, because `es` needs the sender's
-  key. After a theft, remove the peer and pair again.
+  key. After a theft, the affected device MUST create a **new identity key
+  pair**, and every peer removes the old key before pairing again. Pairing again with the old key
+  would only restore the thief's access.
 
 ### 5.3 Replay analysis
 
@@ -312,7 +328,8 @@ encoded record is at most **512 bytes**.
 - a value breaks its rule above, including a default value that is written out.
 
 The smallest record is 11 bytes. With an empty label the secret can be up to 502 bytes.
-A program that shows a `login` or `note` secret MUST NOT send its control characters to a terminal.
+A program that shows a secret of any type MUST NOT send its control characters to a terminal. It shows
+`key` and `raw` secrets in a printable encoding such as hexadecimal.
 
 Example, a `totp` record with the label `GitHub` and the 20-byte secret `12345678901234567890`
 (RFC 6238), 36 bytes:
@@ -332,16 +349,23 @@ never by computing a new message, so a repeat gives an attacker nothing new.
 |---|---|
 | Pause before answering, from the end of the message heard | 0.3 to 1 s (P) |
 | Receiver: repeat M1 if no M2 header arrives after its M1 | after 23 s (P), at most 3 sends |
-| Sender: after M2, listen for the identical M1 and repeat M2 | for 25 s (P), at most 3 sends |
+| Sender: after M2, listen for the identical M1 and repeat M2 | for 48 s (P) after each M2, at most 3 sends |
 | Initiator: repeat P1 if no P2 header arrives after its P1 | after 8 s (P), at most 3 sends |
 | Responder: repeat P2 if it hears the identical P1, or if no P1 or P3 header arrives | after 6 s (P), at most 3 sends |
-| Initiator: after P3, listen for the identical P2 and repeat P3 | for 8 s (P), at most 3 sends |
+| Initiator: after P3, listen for the identical P2 and repeat P3 | for 16 s (P) after each P3, at most 3 sends |
 
 - Times count from the end of the device's own message. Once a header of the expected kind is
   accepted, the device waits for that body. A body that fails error correction counts as lost, and
   the repeat may start at once.
 - A repeated P2 is the same attempt, not a new one.
-- When the sends are used up, the session or attempt has failed.
+- After its last send, a device still waits the full time in the table. Only a device that is still
+  **waiting for an answer** (receiver, initiator before P2, responder) then reports a failure.
+- The sender after M2 and the initiator after P3 expect no answer, so running out of sends or time is
+  not a failure for them. The sender reports "sent" and the initiator shows the fingerprints as soon as
+  the first M2 or P3 is sent, and they keep listening for repeats.
+- Those two listening times cover all the repeats the other side may still make. After an M2, the
+  receiver's third M1 header can end 46 s later; after a P3, the responder's third P2 header can end
+  14.4 s later.
 - The waits are longer than the longest possible answer (M2: 1 + 20.35 s; P2: 1 + 5.15 s), so a
   device does not speak over an answer whose header it missed.
 
@@ -399,6 +423,9 @@ committed. An upgrade is a reviewed change, and all known-answer tests must stil
 | `zeroize` | `=1.9.2` | erasing secrets |
 | `secrecy` | `=0.10.3` | secret types |
 
+- **Erasing features.** `argon2`, `chacha20poly1305` and `blake2` MUST be built with their `zeroize`
+  feature, which is off by default. Even then `argon2` does not erase its working memory: nerd passes
+  its own memory blocks (`hash_password_into_with_memory`) and erases them.
 - **`snow` 0.10.2 or later is required**: earlier 0.10 versions have RUSTSEC-2026-0626 (a failed
   message damages the handshake state). 0.10.3 needs Rust 1.87, so the change that adds it raises
   `rust-version`.
