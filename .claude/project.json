@@ -10,8 +10,7 @@
     "titleWords": ["Crypto", "Protocol", "Frame", "FEC", "Handoff", "Release", "CI", "Pipeline", "Security"],
     "opusLabels": ["crypto", "protocol", "fec", "dsp"],
     "sensitivePrefixes": [
-      "crates/nerd-proto/", "crates/nerd-fec/", "crates/nerd-modem/", "crates/nerd-audio/", "crates/nerd/",
-      "crates/nerd-channel/Cargo.toml", "crates/nerd-channel/build.rs",
+      "crates/",
       "Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain", "deny.toml", "clippy.toml", "fuzz/", "vectors/",
       ".github/", ".claude/", ".cargo/", "docs/spec/", "SECURITY.md", "CLAUDE.md"
     ],
@@ -32,10 +31,12 @@
       "crates/nerd/src/tui/mod.rs", "crates/nerd/src/tui/waterfall.rs",
       "crates/nerd-fec/Cargo.toml", "crates/nerd-modem/Cargo.toml", "crates/nerd-channel/Cargo.toml", "crates/nerd-proto/Cargo.toml", "crates/nerd-audio/Cargo.toml", "crates/nerd/Cargo.toml",
       "crates/nerd-fec/build.rs", "crates/nerd-modem/build.rs", "crates/nerd-channel/build.rs", "crates/nerd-proto/build.rs", "crates/nerd-audio/build.rs", "crates/nerd/build.rs",
+      "crates/nerd-channel/src/lib.rs",
+      "crates/nerd-testkit/Cargo.toml", "crates/nerd-testkit/build.rs", "crates/nerd-testkit/src/lib.rs",
       "Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain", "rust-toolchain.toml", "deny.toml", "clippy.toml", "fuzz/fuzz_targets/frame.rs", "vectors/v1.wav",
       ".cargo/config.toml", "docs/spec/protocol.md", "SECURITY.md"
     ],
-    "mustBeRoutine": ["README.md", "crates/nerd-channel/src/lib.rs", "docs/learn/README.md"],
+    "mustBeRoutine": ["README.md", "docs/learn/README.md"],
     "coverage": []
   },
   "verify": {
