@@ -9,11 +9,22 @@
 //! use nerd_fec::rs::ReedSolomon;
 //!
 //! let rs = ReedSolomon::new(5, 3)?;
-//! assert_eq!(rs.encode(&[1, 2, 3])?, [1, 2, 3, 4, 4]);
+//! let mut word = rs.encode(&[1, 2, 3])?;
+//! assert_eq!(word, [1, 2, 3, 4, 4]);
+//!
+//! word[1] = 7;
+//! assert_eq!(rs.decode(&mut word)?.errors, 1);
+//! assert_eq!(word, [1, 2, 3, 4, 4]);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
 //! Parity protects against accidents, not against people: anyone can compute it.
+//!
+//! **A decoded word is not proven right.** A word with more than (n − k) / 2 wrong bytes can lie
+//! close to a codeword that was never sent. [`ReedSolomon::decode`] then "repairs" it into that one
+//! and reports success, and no Reed-Solomon decoder can tell the difference. The authenticated
+//! encryption of the layers above (`docs/spec/protocol.md`) rejects such a message, so treat the
+//! output of this module as untrusted.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -83,7 +94,187 @@ impl ReedSolomon {
         let parity = work.iter().skip(self.data_len).map(|c| c.value());
         Ok(data.iter().copied().chain(parity).collect())
     }
+
+    /// Repairs `received` in place if at most (n − k) / 2 of its bytes are wrong, wherever they are.
+    ///
+    /// After `Ok`, `received` is a codeword: its first k bytes are the data. If more bytes were
+    /// wrong it can be a different codeword than the one sent; see the [module](self) text. After an
+    /// error, `received` is unchanged.
+    ///
+    /// The work is bounded by n and k, whatever the bytes are: at most a small multiple of n · (n − k)
+    /// multiplications.
+    ///
+    /// # Errors
+    ///
+    /// - [`DecodeError::WrongLength`] unless `received` is exactly n bytes long.
+    /// - [`DecodeError::Uncorrectable`] if no codeword is within (n − k) / 2 bytes of `received`.
+    pub fn decode(&self, received: &mut [u8]) -> Result<Corrected, DecodeError> {
+        let expected = self.data_len + self.generator_tail.len();
+        if received.len() != expected {
+            return Err(DecodeError::WrongLength {
+                expected,
+                actual: received.len(),
+            });
+        }
+        let syndromes = self.syndromes(received);
+        if syndromes.iter().all(|&s| s == Gf256::ZERO) {
+            return Ok(Corrected { errors: 0 });
+        }
+        let locator = error_locator(&syndromes).ok_or(DecodeError::Uncorrectable)?;
+        let errors = locate_errors(&locator, received.len());
+        // With fewer roots than its degree, the locator does not describe a set of positions in this
+        // word. With all of them, the repair below gives a codeword: Λ then reproduces every
+        // syndrome, so the errors that Forney's formula computes from it have exactly these
+        // syndromes, and taking them out leaves only zeros.
+        if errors.len() != locator.len() - 1 {
+            return Err(DecodeError::Uncorrectable);
+        }
+        let sizes = error_sizes(&syndromes, &locator, &errors).ok_or(DecodeError::Uncorrectable)?;
+        // Nothing can fail from here on, so an error never leaves a half-repaired word.
+        for (error, size) in errors.iter().zip(sizes) {
+            if let Some(byte) = received.get_mut(error.index) {
+                *byte ^= size.value();
+            }
+        }
+        Ok(Corrected {
+            errors: errors.len(),
+        })
+    }
+
+    /// The received word evaluated at each root of the generator: S₀ at α⁰, S₁ at α¹, and so on.
+    ///
+    /// A codeword gives only zeros, so the values depend on the errors alone.
+    fn syndromes(&self, received: &[u8]) -> Vec<Gf256> {
+        let word: Vec<Gf256> = received.iter().map(|&byte| Gf256::new(byte)).collect();
+        (0..)
+            .take(self.generator_tail.len())
+            .map(|i| poly::eval(&word, Gf256::alpha_pow(i)))
+            .collect()
+    }
 }
+
+/// Berlekamp-Massey: the error locator Λ(x), or `None` if it has more roots than can be repaired.
+///
+/// Λ is the product of (1 − X·x) over all errors, where X is α to the power of the error's position.
+/// Its coefficients λ₀ = 1, λ₁, … satisfy Sᵣ + λ₁·Sᵣ₋₁ + λ₂·Sᵣ₋₂ + … = 0 for every syndrome that has
+/// enough others before it. The algorithm finds the shortest such rule by going through the
+/// syndromes once and adjusting the rule whenever it predicts one wrongly.
+///
+/// The result starts with a non-zero coefficient, so its degree is its length minus 1.
+fn error_locator(syndromes: &[Gf256]) -> Option<Vec<Gf256>> {
+    let mut locator = vec![Gf256::ONE];
+    // The number of errors that `locator` assumes. Its degree can be lower, never higher.
+    let mut errors = 0;
+    // The rule from before `errors` last grew, scaled so that adding it changes the prediction by
+    // exactly 1. It gains one power of x per step to stay lined up with the current syndrome.
+    let mut correction = vec![Gf256::ONE, Gf256::ZERO];
+    for r in 0..syndromes.len() {
+        // λ₀·Sᵣ + λ₁·Sᵣ₋₁ + …: λ₀ is the last coefficient, and Sᵣ the last of the first r + 1.
+        let discrepancy = locator
+            .iter()
+            .rev()
+            .zip(syndromes.iter().take(r + 1).rev())
+            .fold(Gf256::ZERO, |sum, (&c, &s)| sum + c * s);
+        // `None` means that the discrepancy is zero: the rule already predicts this syndrome.
+        if let Some(inverse) = discrepancy.inv() {
+            let adjusted = poly::add(&locator, &poly::scale(&correction, discrepancy));
+            if 2 * errors <= r {
+                errors = r + 1 - errors;
+                correction = poly::scale(&locator, inverse);
+            }
+            locator = adjusted;
+        }
+        correction.push(Gf256::ZERO);
+    }
+    let leading_zeros = locator.iter().take_while(|&&c| c == Gf256::ZERO).count();
+    let locator = locator.split_off(leading_zeros);
+    // A degree below `errors` means a root at infinity, which is no position.
+    (2 * errors <= syndromes.len() && locator.len() == errors + 1).then_some(locator)
+}
+
+/// One wrong byte.
+struct ErrorPosition {
+    /// Its index in the received word.
+    index: usize,
+    /// The root of the error locator that belongs to it: α⁻ᵖ, where p is the power of x that the
+    /// byte is the coefficient of.
+    root: Gf256,
+}
+
+/// Chien search: every position whose α⁻ᵖ is a root of `locator`.
+fn locate_errors(locator: &[Gf256], word_len: usize) -> Vec<ErrorPosition> {
+    // The last byte belongs to x⁰, so count from there. α⁻¹ = α²⁵⁴.
+    let mut root = Gf256::ONE;
+    let mut errors = Vec::new();
+    for index in (0..word_len).rev() {
+        if poly::eval(locator, root) == Gf256::ZERO {
+            errors.push(ErrorPosition { index, root });
+        }
+        root *= Gf256::alpha_pow(254);
+    }
+    errors
+}
+
+/// Forney's formula: what was added to each wrong byte, in the order of `errors`.
+///
+/// With Ω(x) = S(x)·Λ(x) without the powers from xⁿ⁻ᵏ up, the size of the error whose root is x is
+/// Ω(x) / (x·Λ′(x)). `None` would mean a double root, and [`locate_errors`] finds as many different
+/// roots as the degree allows.
+fn error_sizes(
+    syndromes: &[Gf256],
+    locator: &[Gf256],
+    errors: &[ErrorPosition],
+) -> Option<Vec<Gf256>> {
+    // S(x) has S₀ as its constant term, so the highest power comes from the last syndrome.
+    let syndrome_poly: Vec<Gf256> = syndromes.iter().rev().copied().collect();
+    let mut evaluator = poly::mul(&syndrome_poly, locator);
+    let evaluator = evaluator.split_off(evaluator.len().saturating_sub(syndromes.len()));
+    // The derivative of c·xⁱ is c added to itself i times, times xⁱ⁻¹. Here that is 0 for an even i
+    // and c·xⁱ⁻¹ for an odd one. So x·Λ′(x) is Λ(x) without its even powers.
+    let mut odd_part = locator.to_vec();
+    for c in odd_part.iter_mut().rev().step_by(2) {
+        *c = Gf256::ZERO;
+    }
+    errors
+        .iter()
+        .map(|e| poly::eval(&evaluator, e.root).checked_div(poly::eval(&odd_part, e.root)))
+        .collect()
+}
+
+/// What [`ReedSolomon::decode`] did to a word it accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Corrected {
+    /// The number of bytes that were wrong and have been changed: 0 to (n − k) / 2.
+    pub errors: usize,
+}
+
+/// [`ReedSolomon::decode`] could not give a codeword.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodeError {
+    /// The received word is not n bytes long.
+    WrongLength {
+        /// n, the length the code needs.
+        expected: usize,
+        /// The length that was given.
+        actual: usize,
+    },
+    /// More than (n − k) / 2 bytes are wrong.
+    Uncorrectable,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WrongLength { expected, actual } => write!(
+                f,
+                "the code needs exactly {expected} received bytes, got {actual}"
+            ),
+            Self::Uncorrectable => f.write_str("too many wrong bytes to repair"),
+        }
+    }
+}
+
+impl Error for DecodeError {}
 
 /// [`ReedSolomon::new`] was called with values that do not satisfy 0 < k < n ≤ 255.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,7 +330,10 @@ impl Error for WrongDataLength {}
 ///   reaches the released program.
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use alloc::string::ToString;
+    use std::time::{Duration, Instant};
 
     use proptest::collection::vec as vec_of;
     use proptest::prelude::*;
@@ -166,6 +360,50 @@ mod tests {
         let any_code = (2_usize..=255).prop_flat_map(|n| (Just(n), 1..n));
         prop_oneof![proptest::sample::select(&CODES[..]), any_code]
             .prop_flat_map(|(n, k)| (Just(n), Just(k), vec_of(any::<u8>(), k)))
+    }
+
+    /// A codeword, and what to XOR onto it: one non-zero byte at each of several different indices.
+    /// `error_count` turns (n, k) into the range to draw the number of errors from.
+    fn damaged_codeword(
+        error_count: fn(usize, usize) -> core::ops::RangeInclusive<usize>,
+    ) -> impl Strategy<Value = (usize, usize, Vec<u8>, Vec<(usize, u8)>)> {
+        code_and_data().prop_flat_map(move |(n, k, data)| {
+            let indices: Vec<usize> = (0..n).collect();
+            let errors = proptest::sample::subsequence(indices, error_count(n, k))
+                .prop_flat_map(|at| {
+                    let sizes = vec_of(1..=u8::MAX, at.len());
+                    (Just(at), sizes)
+                })
+                .prop_map(|(at, sizes)| at.into_iter().zip(sizes).collect());
+            (Just(n), Just(k), Just(encode(n, k, &data)), errors)
+        })
+    }
+
+    fn damage(codeword: &[u8], errors: &[(usize, u8)]) -> Vec<u8> {
+        let mut word = codeword.to_vec();
+        for &(index, size) in errors {
+            word[index] ^= size;
+        }
+        word
+    }
+
+    /// Decodes `received` and checks what must hold for any input. Returns the result and the word.
+    fn decode(n: usize, k: usize, received: &[u8]) -> (Result<Corrected, DecodeError>, Vec<u8>) {
+        let mut word = received.to_vec();
+        let result = ReedSolomon::new(n, k).unwrap().decode(&mut word);
+        let changed = word.iter().zip(received).filter(|(a, b)| a != b).count();
+        match result {
+            Ok(Corrected { errors }) => {
+                assert_eq!(word, encode(n, k, &word[..k]), "not a codeword");
+                assert_eq!(errors, changed);
+                assert!(errors <= (n - k) / 2);
+            }
+            Err(error) => {
+                assert_eq!(error, DecodeError::Uncorrectable);
+                assert_eq!(changed, 0, "changed in spite of the error");
+            }
+        }
+        (result, word)
     }
 
     fn encode(n: usize, k: usize, data: &[u8]) -> Vec<u8> {
@@ -224,6 +462,140 @@ mod tests {
             error.to_string(),
             "the code needs exactly 24 data bytes, got 3"
         );
+        let error = DecodeError::WrongLength {
+            expected: 28,
+            actual: 3,
+        };
+        assert_eq!(
+            error.to_string(),
+            "the code needs exactly 28 received bytes, got 3"
+        );
+        assert_eq!(
+            DecodeError::Uncorrectable.to_string(),
+            "too many wrong bytes to repair"
+        );
+    }
+
+    #[test]
+    fn a_received_word_of_any_other_length_is_rejected() {
+        let rs = ReedSolomon::new(28, 24).unwrap();
+        for actual in (0..=300).filter(|&len| len != 28) {
+            let mut word = vec![1; actual];
+            let expected = 28;
+            assert_eq!(
+                rs.decode(&mut word),
+                Err(DecodeError::WrongLength { expected, actual })
+            );
+            assert_eq!(word, vec![1; actual]);
+        }
+    }
+
+    /// The example that `docs/learn/11-reed-solomon.md` computes by hand.
+    #[test]
+    fn learn_chapter_example() {
+        let rs = ReedSolomon::new(7, 3).unwrap();
+        let codeword = rs.encode(&[1, 2, 3]).unwrap();
+        assert_eq!(codeword, [0x01, 0x02, 0x03, 0x8B, 0xF3, 0x8E, 0xF6]);
+        let mut received = vec![0x01, 0x07, 0x03, 0x8B, 0xF3, 0x8F, 0xF6];
+
+        let syndromes = rs.syndromes(&received);
+        assert_eq!(syndromes, [0x04, 0xA2, 0xBD, 0xB6].map(Gf256::new));
+        let locator = error_locator(&syndromes).unwrap();
+        assert_eq!(locator, [0x40, 0x22, 0x01].map(Gf256::new));
+        let errors = locate_errors(&locator, 7);
+        let found: Vec<_> = errors.iter().map(|e| (e.index, e.root.value())).collect();
+        assert_eq!(found, [(5, 0x8E), (1, 0x6C)]);
+        let sizes = error_sizes(&syndromes, &locator, &errors).unwrap();
+        assert_eq!(sizes, [0x01, 0x05].map(Gf256::new));
+
+        assert_eq!(rs.decode(&mut received), Ok(Corrected { errors: 2 }));
+        assert_eq!(received, codeword);
+    }
+
+    /// Every error of one byte, for each of the Air Book's codes.
+    #[test]
+    fn every_single_error_is_repaired() {
+        for (n, k) in [(32, 28), (28, 24), (32, 8)] {
+            let data: Vec<u8> = (1..).take(k).collect();
+            let codeword = encode(n, k, &data);
+            for index in 0..n {
+                for size in 1..=u8::MAX {
+                    let (result, word) = decode(n, k, &damage(&codeword, &[(index, size)]));
+                    assert_eq!(result, Ok(Corrected { errors: 1 }));
+                    assert_eq!(word, codeword);
+                }
+            }
+        }
+    }
+
+    /// Changing the last n − k bytes in every way gives every possible list of syndromes, so with two
+    /// parity bytes this covers all behaviour of the decoder. The number of words it accepts is
+    /// known: the codeword itself, and each of the 255 error sizes at each of the n positions.
+    #[test]
+    fn all_syndromes_of_two_parity_bytes() {
+        for n in [3, 32] {
+            let codeword = encode(n, n - 2, &vec![0x5A; n - 2]);
+            let mut accepted = 0;
+            for (a, b) in (0..=u8::MAX).flat_map(|a| (0..=u8::MAX).map(move |b| (a, b))) {
+                let received = damage(&codeword, &[(n - 2, a), (n - 1, b)]);
+                accepted += usize::from(decode(n, n - 2, &received).0.is_ok());
+            }
+            assert_eq!(accepted, 1 + 255 * n, "RS({n},{})", n - 2);
+        }
+    }
+
+    /// One parity byte shows an error but cannot locate it.
+    #[test]
+    fn one_parity_byte_detects_but_never_repairs() {
+        for (n, k) in [(2, 1), (255, 254)] {
+            let codeword = encode(n, k, &vec![7; k]);
+            assert_eq!(decode(n, k, &codeword).0, Ok(Corrected { errors: 0 }));
+            for index in 0..n {
+                let received = damage(&codeword, &[(index, 0x80)]);
+                assert_eq!(decode(n, k, &received).0, Err(DecodeError::Uncorrectable));
+            }
+        }
+    }
+
+    /// Three errors turn one RS(32,28) codeword into a word two bytes away from another. The decoder
+    /// must accept that one: this is the miscorrection that the module text warns about.
+    #[test]
+    fn beyond_capacity_it_can_repair_into_another_codeword() {
+        let sent = encode(32, 28, &[0; 28]);
+        // g(x) itself is a codeword with 5 bytes that are not zero. Copy 3 of them.
+        let mut data = [0; 28];
+        data[27] = 1;
+        let other = encode(32, 28, &data);
+        let mut received = sent.clone();
+        received[27..30].copy_from_slice(&other[27..30]);
+        let (result, word) = decode(32, 28, &received);
+        assert_eq!(result, Ok(Corrected { errors: 2 }));
+        assert_eq!(word, other);
+        assert_ne!(word, sent);
+    }
+
+    /// A symbol lasts 50 ms, and 16 of them pass for each C1 codeword. This asks for one decode in a
+    /// tenth of one symbol, even in an unoptimised build. Measured on a desktop PC: about 12 µs
+    /// unoptimised and 1 µs in a release build.
+    #[test]
+    fn decoding_is_much_faster_than_a_symbol() {
+        let rs = ReedSolomon::new(32, 28).unwrap();
+        let codeword = rs.encode(&[0xA5; 28]).unwrap();
+        let received = damage(&codeword, &[(3, 0xFF), (30, 0x01)]);
+        // The fastest of many runs, so that a busy machine does not fail the test.
+        let fastest = (0..200)
+            .map(|_| {
+                let mut word = received.clone();
+                let start = Instant::now();
+                let result = rs.decode(&mut word);
+                let elapsed = start.elapsed();
+                assert_eq!(result, Ok(Corrected { errors: 2 }));
+                elapsed
+            })
+            .min()
+            .unwrap();
+        std::println!("fastest RS(32,28) decode with 2 errors: {fastest:?}");
+        assert!(fastest < Duration::from_millis(5), "{fastest:?}");
     }
 
     /// The codewords printed in section 9 of the Air Book.
@@ -301,6 +673,55 @@ mod tests {
         #[test]
         fn codewords_match_the_reference((n, k, data) in code_and_data()) {
             prop_assert_eq!(encode(n, k, &data), reference(n, k, &data));
+        }
+
+        #[test]
+        fn errors_within_capacity_are_repaired(
+            (n, k, codeword, errors) in damaged_codeword(|n, k| 0..=(n - k) / 2)
+        ) {
+            let (result, word) = decode(n, k, &damage(&codeword, &errors));
+            prop_assert_eq!(result, Ok(Corrected { errors: errors.len() }));
+            prop_assert_eq!(word, codeword);
+        }
+
+        /// `decode` checks that the result is a codeword or an error. It is never the codeword that
+        /// was sent, because that one is too far away.
+        #[test]
+        fn errors_beyond_capacity_give_an_error_or_another_codeword(
+            (n, k, codeword, errors) in damaged_codeword(|n, k| (n - k) / 2 + 1..=n - k)
+        ) {
+            let (_, word) = decode(n, k, &damage(&codeword, &errors));
+            prop_assert_ne!(word, codeword);
+        }
+
+        #[test]
+        fn any_word_gives_an_error_or_a_codeword((n, received) in (2_usize..=255)
+            .prop_flat_map(|n| (Just(n), vec_of(any::<u8>(), n))), k in 1_usize..255)
+        {
+            // `decode` contains the checks.
+            let _ = decode(n, 1 + k % (n - 1), &received);
+        }
+
+        /// Also beyond the capacity: both must reject a word, or repair it into the same codeword.
+        ///
+        /// The reference panics when a product of its polynomials has more than 256 coefficients,
+        /// which can happen from 171 parity bytes up. The other tests cover those codes.
+        #[test]
+        fn decoding_matches_the_reference(
+            (n, k, codeword, errors) in damaged_codeword(|n, k| 0..=n - k)
+        ) {
+            if n - k > 170 {
+                return Ok(());
+            }
+            let received = damage(&codeword, &errors);
+            let (result, word) = decode(n, k, &received);
+            match reed_solomon::Decoder::new(n - k).correct(&received, None) {
+                Ok(expected) => {
+                    prop_assert!(result.is_ok());
+                    prop_assert_eq!(&word[..], &expected[..]);
+                }
+                Err(_) => prop_assert_eq!(result, Err(DecodeError::Uncorrectable)),
+            }
         }
     }
 }
