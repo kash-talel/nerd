@@ -1,19 +1,27 @@
-[package]
-name = "nerd"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Acoustic air-gap transceiver: small encrypted payloads over sound"
 license = "MIT"
 repository = "https://github.com/kash-talel/nerd"
 publish = false
 
-[dependencies]
+# The version next to each path keeps cargo-deny's `wildcards = "deny"` satisfied.
+[workspace.dependencies]
+nerd-audio = { path = "crates/nerd-audio", version = "0.0.0" }
+nerd-channel = { path = "crates/nerd-channel", version = "0.0.0" }
+nerd-fec = { path = "crates/nerd-fec", version = "0.0.0" }
+nerd-modem = { path = "crates/nerd-modem", version = "0.0.0" }
+nerd-proto = { path = "crates/nerd-proto", version = "0.0.0" }
 
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"

@@ -5,3 +5,36 @@ version = 4
 [[package]]
 name = "nerd"
 version = "0.0.0"
+dependencies = [
+ "nerd-audio",
+ "nerd-channel",
+ "nerd-fec",
+ "nerd-modem",
+ "nerd-proto",
+]
+
+[[package]]
+name = "nerd-audio"
+version = "0.0.0"
+
+[[package]]
+name = "nerd-channel"
+version = "0.0.0"
+
+[[package]]
+name = "nerd-fec"
+version = "0.0.0"
+
+[[package]]
+name = "nerd-modem"
+version = "0.0.0"
+dependencies = [
+ "nerd-fec",
+]
+
+[[package]]
+name = "nerd-proto"
+version = "0.0.0"
+dependencies = [
+ "nerd-modem",
+]
