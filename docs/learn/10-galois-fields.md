@@ -176,4 +176,4 @@ That does give a field. But 257 has a value, 256, that does not fit in a byte, a
 **4. Why are there 255 exponents and not 256?**
 There are 256 bytes, but zero is not a power of α.
 
-Next: chapter 11, where these operations find and repair wrong bytes.
+Next: [chapter 11](11-reed-solomon.md), where these operations protect a message against wrong bytes.

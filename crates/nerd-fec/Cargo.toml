@@ -10,5 +10,10 @@ publish.workspace = true
 
 [dependencies]
 
+[dev-dependencies]
+proptest.workspace = true
+# The reference our own code is compared with. Why this crate: see the tests in src/rs.rs.
+reed-solomon.workspace = true
+
 [lints]
 workspace = true
