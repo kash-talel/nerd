@@ -58,9 +58,10 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       # Built from crates.io with its lockfile instead of a third-party action, so no extra
-      # action has to be trusted.
+      # action has to be trusted. The version is pinned so a new release cannot break unrelated PRs;
+      # bump it by hand (Dependabot does not see versions in `run:` lines).
       - name: Install cargo-deny
-        run: cargo install cargo-deny --locked
+        run: cargo install cargo-deny --locked --version 0.22.3
 
       - name: cargo deny check
         run: cargo deny --locked check
