@@ -190,13 +190,16 @@ RS(n,k) corrects `e` errors and `f` erasures whenever 2e + f ≤ n − k.
 *Notes:*
 
 - **Bursts.** Any 2·N consecutive bytes of A contain at most 2 bytes of each C1 codeword, which C1
-  corrects for certain. So a burst of N symbols (N × 50 ms) is always repaired if the rest arrived
-  intact. Sent one codeword after the other, only 2 bytes would be guaranteed, whatever N is.
+  corrects for certain. So a burst that damages at most N consecutive symbols is always repaired if
+  the rest arrived intact. A noise of N × 50 ms that starts in the middle of a symbol touches N + 1
+  symbols, so the guaranteed noise length is one symbol less. Sent one codeword after the other,
+  only 2 bytes would be guaranteed, whatever N is.
 - **Sub-bands.** The up-and-down order gives each C1 codeword 16 bytes in sub-bands 0–1 and 16 in
   sub-bands 2–3, for every N, so a weak part of the spectrum does not fall on one codeword.
 - **What C2 adds.** One failed C1 codeword erases at most ceil(28 / N) bytes of each C2 codeword.
-  C2 can restore that when N ≥ 7 (bodies of 145 bytes or more). In shorter messages C2 cannot
-  replace a whole failed C1 codeword, and only repairs bytes C1 got wrong without noticing.
+  C2 can always restore that when N ≥ 7 (bodies of 145 bytes or more). In shorter messages C2
+  cannot replace a whole failed C1 codeword. It then ignores the marks (section 7.3, step 4) and
+  succeeds only if each C2 codeword holds at most 2 wrong bytes.
 - **N = 1.** The interleaver changes nothing, and X[0] is already a multiple of C1's generator, so
   the four C1 parity bytes are always `0x00`. Such a body is only as strong as one RS(28,24)
   codeword. The planned v1 messages are all longer than 24 bytes.
@@ -218,7 +221,8 @@ Everything the microphone delivers is untrusted: anyone in the room can play sou
 ### 7.1 Robustness
 
 - No input may cause a panic, unbounded memory use or unbounded work per sample. This includes NaN
-  and infinite samples, which are replaced by 0.0 before any processing.
+  and infinite samples, which are replaced by 0.0, and finite samples outside [-1, 1], which are
+  clamped to that range, both before any other processing.
 - Memory for audio and symbols is bounded by the longest message of the profile.
 
 ### 7.2 Header
@@ -242,9 +246,11 @@ Check 7 MUST pass **before** any allocation, loop bound or waiting time is deriv
 ### 7.3 Body
 
 1. Collect exactly 16·N symbols and undo the transmission order.
-2. Decode each C1 codeword. If it fails, mark all 28 of its data bytes as erasures.
+2. Decode each C1 codeword. If it fails, keep its 28 data bytes as received and mark them all as
+   erasures.
 3. Undo the interleaver, bytes and erasure marks together.
-4. Decode each C2 codeword with its erasures.
+4. Decode each C2 codeword with its erasures. If it has more than 4 (n − k) erasures, ignore the
+   marks and decode it for errors only, using the data bytes as they were received.
 5. Check that all 24·N − L padding bytes are `0x00`.
 6. Output the first L bytes.
 
@@ -268,8 +274,9 @@ The body has failed (`BodyUncorrectable`) if any of these is true:
 - A delivered body is still **untrusted**: Reed-Solomon can "correct" to the wrong codeword, and
   anyone can send a valid message. Only the authentication in `protocol.md` makes it trusted.
 - After a message or a failure, the receiver goes back to searching for a lead-in. After a header
-  failure it SHOULD search again from just after the rejected chirp, so that a false detection does
-  not hide a real message.
+  or body failure it SHOULD search again from just after the chirp of the failed message, so that a
+  false detection, a forged header or an aborted message does not hide a real message. Each new
+  search starts later than the one before, so the work stays bounded.
 
 *Note:* timing comes from the lead-in only. Over the longest message (20.35 s), clocks that differ
 by 100 ppm drift about 2 ms apart, a fifth of the guard.
@@ -279,13 +286,15 @@ by 100 ppm drift about 2 ms apart, a fifth of the guard.
 - This document defines `air_version` = **1**.
 - Any change to this document that changes the sound sent for the same input, or which sounds a
   receiver must accept, bumps `air_version` and needs new test vectors. Existing vectors are never
-  regenerated.
+  regenerated. The only exceptions are the two below.
 - **Exception until the freeze:** version 1 is not released. Until #34 freezes the values, (P)
   values may change without a bump. The same change must update the worked example and the airtime
-  table.
+  table, and replace any test vector it makes invalid. Vectors made before the freeze are
+  provisional too.
 - Magic, `air_version` and their positions stay the same in every later version that keeps this
   header code, so old receivers can report `UnsupportedVersion`.
-- Assigning a profile id or a message kind changes no existing message and needs no bump.
+- **Exception for new ids:** assigning a profile id or a message kind changes no existing message
+  and needs no bump. Receivers that do not know the new id answer `UnknownProfile` or `UnknownKind`.
 
 ## 9. Worked example
 

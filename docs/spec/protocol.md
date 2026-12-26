@@ -20,7 +20,7 @@ is inside the body. On any conflict about what is on the air, the Air Book wins.
 ## Layers (sender side; the receiver runs them in reverse)
 1. **Payload**: type (password, TOTP, key, command, raw) + label + bytes.
 2. **Encryption**: XChaCha20-Poly1305, 24-byte random nonce. The nonce travels in the body, before
-   the ciphertext and tag. The nonce and the Air Book header fields are authenticated.
+   the ciphertext and tag. Associated data = the 8 data bytes of the Air Book header, in order.
 3. **Air Book**: the result is the body of one message.
 
 ## Open questions
