@@ -15,6 +15,12 @@
 //! word[1] = 7;
 //! assert_eq!(rs.decode(&mut word)?.errors, 1);
 //! assert_eq!(word, [1, 2, 3, 4, 4]);
+//!
+//! // Two bytes known to be unreliable: twice as many as this code can repair without the hint.
+//! word[0] = 9;
+//! word[3] = 9;
+//! assert_eq!(rs.decode_with_erasures(&mut word, &[0, 3])?.erasures, 2);
+//! assert_eq!(word, [1, 2, 3, 4, 4]);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -22,15 +28,17 @@
 //!
 //! **A decoded word is not proven right.** A word with more than (n − k) / 2 wrong bytes can lie
 //! close to a codeword that was never sent. [`ReedSolomon::decode`] then "repairs" it into that one
-//! and reports success, and no Reed-Solomon decoder can tell the difference. The authenticated
-//! encryption of the layers above (`docs/spec/protocol.md`) rejects such a message, so treat the
-//! output of this module as untrusted.
+//! and reports success, and no Reed-Solomon decoder can tell the difference. Erasures make this more
+//! likely: with n − k of them, [`ReedSolomon::decode_with_erasures`] accepts every word. The
+//! authenticated encryption of the layers above (`docs/spec/protocol.md`) rejects such a message, so
+//! treat the output of this module as untrusted.
 
 use alloc::vec;
 use alloc::vec::Vec;
 use core::error::Error;
 use core::fmt;
 use core::iter::repeat_n;
+use core::mem::replace;
 
 use crate::gf::Gf256;
 use crate::poly;
@@ -109,6 +117,31 @@ impl ReedSolomon {
     /// - [`DecodeError::WrongLength`] unless `received` is exactly n bytes long.
     /// - [`DecodeError::Uncorrectable`] if no codeword is within (n − k) / 2 bytes of `received`.
     pub fn decode(&self, received: &mut [u8]) -> Result<Corrected, DecodeError> {
+        self.decode_with_erasures(received, &[])
+    }
+
+    /// Like [`decode`](Self::decode), but with a list of bytes that are known to be unreliable.
+    ///
+    /// `erasures` holds their indices in `received`, in any order. Their values are ignored, so a
+    /// marked byte may also be right. With f marks, the word is repaired if at most (n − k − f) / 2 of
+    /// the *other* bytes are wrong: 2·e + f ≤ n − k.
+    ///
+    /// After `Ok`, `received` is a codeword, but not always the one sent. **With f = n − k marks there
+    /// is always such a codeword, so success then proves nothing.** After an error, `received` is
+    /// unchanged. The work has the same bound as for `decode`.
+    ///
+    /// # Errors
+    ///
+    /// - [`DecodeError::WrongLength`] unless `received` is exactly n bytes long.
+    /// - [`DecodeError::TooManyErasures`] if there are more than n − k marks.
+    /// - [`DecodeError::ErasureOutOfRange`] if a mark is not below n.
+    /// - [`DecodeError::DuplicateErasure`] if a byte is marked twice.
+    /// - [`DecodeError::Uncorrectable`] if no codeword is close enough to `received`.
+    pub fn decode_with_erasures(
+        &self,
+        received: &mut [u8],
+        erasures: &[usize],
+    ) -> Result<Corrected, DecodeError> {
         let expected = self.data_len + self.generator_tail.len();
         if received.len() != expected {
             return Err(DecodeError::WrongLength {
@@ -116,29 +149,68 @@ impl ReedSolomon {
                 actual: received.len(),
             });
         }
+        // The marks are checked even if the word turns out to need no repair: a bad list is a bug in
+        // the caller, and must not stay hidden until the first damaged word.
+        let marked = self.marked_bytes(erasures)?;
         let syndromes = self.syndromes(received);
         if syndromes.iter().all(|&s| s == Gf256::ZERO) {
-            return Ok(Corrected { errors: 0 });
+            return Ok(Corrected::default());
         }
-        let locator = error_locator(&syndromes).ok_or(DecodeError::Uncorrectable)?;
-        let errors = locate_errors(&locator, received.len());
-        // With fewer roots than its degree, the locator does not describe a set of positions in this
-        // word. With all of them, the repair below gives a codeword: Λ then reproduces every
-        // syndrome, so the errors that Forney's formula computes from it have exactly these
-        // syndromes, and taking them out leaves only zeros.
-        if errors.len() != locator.len() - 1 {
+        let erasure_locator = erasure_locator(&marked);
+        let error_locator = error_locator(&forney_syndromes(&syndromes, &erasure_locator))
+            .ok_or(DecodeError::Uncorrectable)?;
+        // Ψ(x) = Γ(x)·Λ(x): its roots are all the bytes to repair, marked or not.
+        let locator = poly::mul(&erasure_locator, &error_locator);
+        let repairs = locate(&locator, received.len());
+        // With fewer different roots than its degree, the locator does not describe a set of
+        // positions in this word, or it has an error where there is an erasure already. With all of
+        // them, the repair below gives a codeword: Ψ then reproduces every syndrome, so the sizes that
+        // Forney's formula computes from it have exactly these syndromes, and taking them out leaves
+        // only zeros.
+        if repairs.len() != locator.len() - 1 {
             return Err(DecodeError::Uncorrectable);
         }
-        let sizes = error_sizes(&syndromes, &locator, &errors).ok_or(DecodeError::Uncorrectable)?;
+        let sizes = sizes(&syndromes, &locator, &repairs).ok_or(DecodeError::Uncorrectable)?;
         // Nothing can fail from here on, so an error never leaves a half-repaired word.
-        for (error, size) in errors.iter().zip(sizes) {
-            if let Some(byte) = received.get_mut(error.index) {
+        let mut corrected = Corrected::default();
+        for (position, size) in repairs.iter().zip(sizes) {
+            // A marked byte that was right all along.
+            if size == Gf256::ZERO {
+                continue;
+            }
+            if let Some(byte) = received.get_mut(position.index) {
                 *byte ^= size.value();
             }
+            if marked.get(position.index) == Some(&true) {
+                corrected.erasures += 1;
+            } else {
+                corrected.errors += 1;
+            }
         }
-        Ok(Corrected {
-            errors: errors.len(),
-        })
+        Ok(corrected)
+    }
+
+    /// Checks the list of erasures and turns it into one flag for each byte of the word.
+    fn marked_bytes(&self, erasures: &[usize]) -> Result<Vec<bool>, DecodeError> {
+        let max = self.generator_tail.len();
+        // First, so that the length of the list bounds the work below.
+        if erasures.len() > max {
+            return Err(DecodeError::TooManyErasures {
+                max,
+                actual: erasures.len(),
+            });
+        }
+        let word_len = self.data_len + max;
+        let mut marked = vec![false; word_len];
+        for &index in erasures {
+            let mark = marked
+                .get_mut(index)
+                .ok_or(DecodeError::ErasureOutOfRange { index, word_len })?;
+            if replace(mark, true) {
+                return Err(DecodeError::DuplicateErasure { index });
+            }
+        }
+        Ok(marked)
     }
 
     /// The received word evaluated at each root of the generator: S₀ at α⁰, S₁ at α¹, and so on.
@@ -151,6 +223,42 @@ impl ReedSolomon {
             .map(|i| poly::eval(&word, Gf256::alpha_pow(i)))
             .collect()
     }
+}
+
+/// The erasure locator Γ(x): the product of (1 − X·x) over all marked bytes, where X is α to the power
+/// of the byte's position. Without marks it is 1. Its degree is its length minus 1.
+fn erasure_locator(marked: &[bool]) -> Vec<Gf256> {
+    let mut locator = vec![Gf256::ONE];
+    // The last byte belongs to x⁰, so count from there.
+    let mut x = Gf256::ONE;
+    for &is_marked in marked.iter().rev() {
+        if is_marked {
+            // 1 − X·x is X·x + 1 in this field.
+            locator = poly::mul(&locator, &[x, Gf256::ONE]);
+        }
+        x *= Gf256::ALPHA;
+    }
+    locator
+}
+
+/// The syndromes with the influence of the f erasures removed; f fewer than before.
+///
+/// They are the coefficients of S(x)·Γ(x) from xᶠ up to xⁿ⁻ᵏ⁻¹. Every one of them is a sum over the
+/// wrong bytes, in which a byte at a root of Γ counts zero times. What is left follows the same kind of
+/// rule as the syndromes of a word with errors only, so [`error_locator`] can read it.
+fn forney_syndromes(syndromes: &[Gf256], erasure_locator: &[Gf256]) -> Vec<Gf256> {
+    let erasures = erasure_locator.len() - 1;
+    poly::mul(&syndrome_poly(syndromes), erasure_locator)
+        .into_iter()
+        .rev() // from the constant term up
+        .take(syndromes.len())
+        .skip(erasures)
+        .collect()
+}
+
+/// S(x) = S₀ + S₁·x + …, highest power first: that is the last syndrome.
+fn syndrome_poly(syndromes: &[Gf256]) -> Vec<Gf256> {
+    syndromes.iter().rev().copied().collect()
 }
 
 /// Berlekamp-Massey: the error locator Λ(x), or `None` if it has more roots than can be repaired.
@@ -192,63 +300,62 @@ fn error_locator(syndromes: &[Gf256]) -> Option<Vec<Gf256>> {
     (2 * errors <= syndromes.len() && locator.len() == errors + 1).then_some(locator)
 }
 
-/// One wrong byte.
-struct ErrorPosition {
+/// One byte to repair.
+struct Position {
     /// Its index in the received word.
     index: usize,
-    /// The root of the error locator that belongs to it: α⁻ᵖ, where p is the power of x that the
+    /// The root of the locator that belongs to it: α⁻ᵖ, where p is the power of x that the
     /// byte is the coefficient of.
     root: Gf256,
 }
 
 /// Chien search: every position whose α⁻ᵖ is a root of `locator`.
-fn locate_errors(locator: &[Gf256], word_len: usize) -> Vec<ErrorPosition> {
+fn locate(locator: &[Gf256], word_len: usize) -> Vec<Position> {
     // The last byte belongs to x⁰, so count from there. α⁻¹ = α²⁵⁴.
     let mut root = Gf256::ONE;
-    let mut errors = Vec::new();
+    let mut positions = Vec::new();
     for index in (0..word_len).rev() {
         if poly::eval(locator, root) == Gf256::ZERO {
-            errors.push(ErrorPosition { index, root });
+            positions.push(Position { index, root });
         }
         root *= Gf256::alpha_pow(254);
     }
-    errors
+    positions
 }
 
-/// Forney's formula: what was added to each wrong byte, in the order of `errors`.
+/// Forney's formula: what was added to each byte, in the order of `positions`. It is zero for an
+/// erased byte that was right.
 ///
-/// With Ω(x) = S(x)·Λ(x) without the powers from xⁿ⁻ᵏ up, the size of the error whose root is x is
-/// Ω(x) / (x·Λ′(x)). `None` would mean a double root, and [`locate_errors`] finds as many different
-/// roots as the degree allows.
-fn error_sizes(
-    syndromes: &[Gf256],
-    locator: &[Gf256],
-    errors: &[ErrorPosition],
-) -> Option<Vec<Gf256>> {
-    // S(x) has S₀ as its constant term, so the highest power comes from the last syndrome.
-    let syndrome_poly: Vec<Gf256> = syndromes.iter().rev().copied().collect();
-    let mut evaluator = poly::mul(&syndrome_poly, locator);
+/// `locator` is Ψ(x), whose roots are the errors and the erasures together. With Ω(x) = S(x)·Ψ(x)
+/// without the powers from xⁿ⁻ᵏ up, the size of the error whose root is x is Ω(x) / (x·Ψ′(x)). `None`
+/// would mean a double root, which the caller has excluded by counting the roots.
+fn sizes(syndromes: &[Gf256], locator: &[Gf256], positions: &[Position]) -> Option<Vec<Gf256>> {
+    let mut evaluator = poly::mul(&syndrome_poly(syndromes), locator);
     let evaluator = evaluator.split_off(evaluator.len().saturating_sub(syndromes.len()));
     // The derivative of c·xⁱ is c added to itself i times, times xⁱ⁻¹. Here that is 0 for an even i
-    // and c·xⁱ⁻¹ for an odd one. So x·Λ′(x) is Λ(x) without its even powers.
+    // and c·xⁱ⁻¹ for an odd one. So x·Ψ′(x) is Ψ(x) without its even powers.
     let mut odd_part = locator.to_vec();
     for c in odd_part.iter_mut().rev().step_by(2) {
         *c = Gf256::ZERO;
     }
-    errors
+    positions
         .iter()
-        .map(|e| poly::eval(&evaluator, e.root).checked_div(poly::eval(&odd_part, e.root)))
+        .map(|p| poly::eval(&evaluator, p.root).checked_div(poly::eval(&odd_part, p.root)))
         .collect()
 }
 
-/// What [`ReedSolomon::decode`] did to a word it accepted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the decoder did to a word it accepted. The sum is the number of bytes it changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Corrected {
-    /// The number of bytes that were wrong and have been changed: 0 to (n − k) / 2.
+    /// The number of bytes that were wrong without being marked as erasures: 0 to (n − k) / 2.
     pub errors: usize,
+    /// The number of erasures that were really wrong. The other marked bytes had the right value.
+    pub erasures: usize,
 }
 
-/// [`ReedSolomon::decode`] could not give a codeword.
+/// The decoder could not give a codeword.
+///
+/// The errors about erasures only come from [`ReedSolomon::decode_with_erasures`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecodeError {
     /// The received word is not n bytes long.
@@ -258,7 +365,26 @@ pub enum DecodeError {
         /// The length that was given.
         actual: usize,
     },
-    /// More than (n − k) / 2 bytes are wrong.
+    /// More bytes are marked as erasures than there are parity bytes.
+    TooManyErasures {
+        /// n − k, the most that the code can fill in.
+        max: usize,
+        /// The number of marks that was given.
+        actual: usize,
+    },
+    /// An erasure points past the end of the word.
+    ErasureOutOfRange {
+        /// The index that was given.
+        index: usize,
+        /// n, which every index must be below.
+        word_len: usize,
+    },
+    /// The same byte is marked as an erasure twice.
+    DuplicateErasure {
+        /// The index that was given twice.
+        index: usize,
+    },
+    /// Too many bytes are wrong: 2·e + f > n − k, for e wrong bytes besides the f erasures.
     Uncorrectable,
 }
 
@@ -269,6 +395,17 @@ impl fmt::Display for DecodeError {
                 f,
                 "the code needs exactly {expected} received bytes, got {actual}"
             ),
+            Self::TooManyErasures { max, actual } => write!(
+                f,
+                "the code can fill in at most {max} erased bytes, got {actual}"
+            ),
+            Self::ErasureOutOfRange { index, word_len } => write!(
+                f,
+                "erased byte {index} is outside the word of {word_len} bytes"
+            ),
+            Self::DuplicateErasure { index } => {
+                write!(f, "byte {index} is marked as erased more than once")
+            }
             Self::Uncorrectable => f.write_str("too many wrong bytes to repair"),
         }
     }
@@ -325,6 +462,8 @@ impl Error for WrongDataLength {}
 /// - Its code is independent of ours: tables written out as numbers, its own encoding loop.
 /// - A crate, rather than committed output of a script, gives new random inputs to compare whenever
 ///   the seed or the case count changes, and the decoder tests can use it too.
+/// - It is not used for erasures: beyond the capacity it counts them wrongly, so it accepts words that
+///   it should reject, and it panics on others. An exhaustive search over a small code replaces it.
 /// - Vetted at 0.2.1: MIT, no dependencies, no known advisory, `unsafe` only behind a feature that
 ///   is off. It has had no release since 2018, which is acceptable for a fixed algorithm that never
 ///   reaches the released program.
@@ -387,20 +526,40 @@ mod tests {
         word
     }
 
-    /// Decodes `received` and checks what must hold for any input. Returns the result and the word.
+    fn corrected(errors: usize, erasures: usize) -> Corrected {
+        Corrected { errors, erasures }
+    }
+
+    /// Decodes `received` without erasures and checks what must hold for any input.
     fn decode(n: usize, k: usize, received: &[u8]) -> (Result<Corrected, DecodeError>, Vec<u8>) {
         let mut word = received.to_vec();
         let result = ReedSolomon::new(n, k).unwrap().decode(&mut word);
-        let changed = word.iter().zip(received).filter(|(a, b)| a != b).count();
+        assert_eq!((result, word.clone()), decode_erased(n, k, received, &[]));
+        (result, word)
+    }
+
+    /// Decodes `received` with a valid list of erasures and checks what must hold for any such input.
+    /// Returns the result and the word.
+    fn decode_erased(
+        n: usize,
+        k: usize,
+        received: &[u8],
+        erasures: &[usize],
+    ) -> (Result<Corrected, DecodeError>, Vec<u8>) {
+        let mut word = received.to_vec();
+        let rs = ReedSolomon::new(n, k).unwrap();
+        let result = rs.decode_with_erasures(&mut word, erasures);
+        let changed: Vec<usize> = (0..n).filter(|&i| word[i] != received[i]).collect();
+        let marked = changed.iter().filter(|i| erasures.contains(i)).count();
         match result {
-            Ok(Corrected { errors }) => {
+            Ok(done) => {
                 assert_eq!(word, encode(n, k, &word[..k]), "not a codeword");
-                assert_eq!(errors, changed);
-                assert!(errors <= (n - k) / 2);
+                assert_eq!(done, corrected(changed.len() - marked, marked));
+                assert!(2 * done.errors + erasures.len() <= n - k);
             }
             Err(error) => {
                 assert_eq!(error, DecodeError::Uncorrectable);
-                assert_eq!(changed, 0, "changed in spite of the error");
+                assert!(changed.is_empty(), "changed in spite of the error");
             }
         }
         (result, word)
@@ -474,6 +633,20 @@ mod tests {
             DecodeError::Uncorrectable.to_string(),
             "too many wrong bytes to repair"
         );
+        let error = DecodeError::TooManyErasures { max: 4, actual: 5 };
+        assert_eq!(
+            error.to_string(),
+            "the code can fill in at most 4 erased bytes, got 5"
+        );
+        let (index, word_len) = (28, 28);
+        assert_eq!(
+            DecodeError::ErasureOutOfRange { index, word_len }.to_string(),
+            "erased byte 28 is outside the word of 28 bytes"
+        );
+        assert_eq!(
+            DecodeError::DuplicateErasure { index }.to_string(),
+            "byte 28 is marked as erased more than once"
+        );
     }
 
     #[test]
@@ -502,14 +675,116 @@ mod tests {
         assert_eq!(syndromes, [0x04, 0xA2, 0xBD, 0xB6].map(Gf256::new));
         let locator = error_locator(&syndromes).unwrap();
         assert_eq!(locator, [0x40, 0x22, 0x01].map(Gf256::new));
-        let errors = locate_errors(&locator, 7);
+        let errors = locate(&locator, 7);
         let found: Vec<_> = errors.iter().map(|e| (e.index, e.root.value())).collect();
         assert_eq!(found, [(5, 0x8E), (1, 0x6C)]);
-        let sizes = error_sizes(&syndromes, &locator, &errors).unwrap();
-        assert_eq!(sizes, [0x01, 0x05].map(Gf256::new));
+        let found = sizes(&syndromes, &locator, &errors).unwrap();
+        assert_eq!(found, [0x01, 0x05].map(Gf256::new));
 
-        assert_eq!(rs.decode(&mut received), Ok(Corrected { errors: 2 }));
+        assert_eq!(rs.decode(&mut received), Ok(corrected(2, 0)));
         assert_eq!(received, codeword);
+    }
+
+    /// The example that `docs/learn/12-erasures-and-interleaving.md` computes by hand.
+    #[test]
+    fn learn_chapter_erasure_example() {
+        let codeword = [0x01, 0x02, 0x03, 0x8B, 0xF3, 0x8E, 0xF6];
+        let mut received = [0x01, 0x07, 0x03, 0x89, 0xF3, 0x8F, 0xF6];
+        let rs = ReedSolomon::new(7, 3).unwrap();
+        assert_eq!(rs.decode(&mut received), Err(DecodeError::Uncorrectable));
+
+        let syndromes = rs.syndromes(&received);
+        assert_eq!(syndromes, [0x06, 0xB2, 0x3D, 0xC2].map(Gf256::new));
+        let gamma = erasure_locator(&rs.marked_bytes(&[1, 5]).unwrap());
+        assert_eq!(gamma, [0x40, 0x22, 0x01].map(Gf256::new));
+        let modified = forney_syndromes(&syndromes, &gamma);
+        assert_eq!(modified, [0x1A, 0xD0].map(Gf256::new));
+        let lambda = error_locator(&modified).unwrap();
+        assert_eq!(lambda, [0x08, 0x01].map(Gf256::new));
+        let psi = poly::mul(&gamma, &lambda);
+        assert_eq!(psi, [0x3A, 0x4D, 0x2A, 0x01].map(Gf256::new));
+        let positions = locate(&psi, 7);
+        let found: Vec<_> = positions
+            .iter()
+            .map(|p| (p.index, p.root.value()))
+            .collect();
+        assert_eq!(found, [(5, 0x8E), (3, 0xAD), (1, 0x6C)]);
+        let found = sizes(&syndromes, &psi, &positions).unwrap();
+        assert_eq!(found, [0x01, 0x02, 0x05].map(Gf256::new));
+
+        let result = rs.decode_with_erasures(&mut received, &[1, 5]);
+        assert_eq!(result, Ok(corrected(1, 2)));
+        assert_eq!(received, codeword);
+    }
+
+    #[test]
+    fn bad_erasure_lists_are_rejected() {
+        let rs = ReedSolomon::new(28, 24).unwrap();
+        let codeword = encode(28, 24, &[7; 24]);
+        // Also when the word itself needs no repair.
+        for received in [codeword.clone(), damage(&codeword, &[(3, 1)])] {
+            let check = |erasures: &[usize], expected| {
+                let mut word = received.clone();
+                let result = rs.decode_with_erasures(&mut word, erasures);
+                assert_eq!(result, Err(expected), "{erasures:?}");
+                assert_eq!(word, received);
+            };
+            for index in [28, 29, 255, 256, usize::MAX] {
+                let word_len = 28;
+                let expected = DecodeError::ErasureOutOfRange { index, word_len };
+                check(&[index], expected);
+                check(&[0, 27, 5, index], expected);
+            }
+            check(&[3, 3], DecodeError::DuplicateErasure { index: 3 });
+            check(&[27, 0, 1, 27], DecodeError::DuplicateErasure { index: 27 });
+            for actual in [5, 28, 10_000] {
+                let list: Vec<usize> = (0..actual).collect();
+                check(&list, DecodeError::TooManyErasures { max: 4, actual });
+            }
+        }
+        // The length of the word is checked first.
+        let (expected, actual) = (28, 27);
+        assert_eq!(
+            rs.decode_with_erasures(&mut [0; 27], &[99]),
+            Err(DecodeError::WrongLength { expected, actual })
+        );
+    }
+
+    /// With f = n − k erasures there is exactly one codeword that agrees with the other k bytes.
+    /// So everything is accepted, also a word that has nothing to do with the one sent.
+    #[test]
+    fn as_many_erasures_as_parity_bytes_accept_every_word() {
+        for (n, k) in CODES {
+            let codeword = encode(n, k, &vec![0xC3; k]);
+            let erasures: Vec<usize> = (0..n - k).collect();
+            let errors: Vec<(usize, u8)> = erasures.iter().map(|&i| (i, 0x11)).collect();
+            let received = damage(&codeword, &errors);
+            let (result, word) = decode_erased(n, k, &received, &erasures);
+            assert_eq!(result, Ok(corrected(0, n - k)));
+            assert_eq!(word, codeword);
+
+            // One more wrong byte, which is not marked.
+            let received = damage(&received, &[(n - 1, 1)]);
+            let (result, word) = decode_erased(n, k, &received, &erasures);
+            assert!(result.is_ok(), "RS({n},{k})");
+            assert_ne!(word, codeword);
+        }
+    }
+
+    /// As in [`all_syndromes_of_two_parity_bytes`], this covers every list of syndromes. One erasure
+    /// leaves one parity byte, which cannot locate an error: only the 256 values of the erased byte
+    /// are accepted. Two erasures accept everything.
+    #[test]
+    fn all_syndromes_of_two_parity_bytes_with_erasures() {
+        let codeword = encode(7, 5, &[0x5A; 5]);
+        for (erasures, expected) in [(&[2][..], 256), (&[6], 256), (&[4, 1], 65_536)] {
+            let mut accepted = 0;
+            for (a, b) in (0..=u8::MAX).flat_map(|a| (0..=u8::MAX).map(move |b| (a, b))) {
+                let received = damage(&codeword, &[(5, a), (6, b)]);
+                accepted += usize::from(decode_erased(7, 5, &received, erasures).0.is_ok());
+            }
+            assert_eq!(accepted, expected, "{erasures:?}");
+        }
     }
 
     /// Every error of one byte, for each of the Air Book's codes.
@@ -521,7 +796,7 @@ mod tests {
             for index in 0..n {
                 for size in 1..=u8::MAX {
                     let (result, word) = decode(n, k, &damage(&codeword, &[(index, size)]));
-                    assert_eq!(result, Ok(Corrected { errors: 1 }));
+                    assert_eq!(result, Ok(corrected(1, 0)));
                     assert_eq!(word, codeword);
                 }
             }
@@ -549,7 +824,7 @@ mod tests {
     fn one_parity_byte_detects_but_never_repairs() {
         for (n, k) in [(2, 1), (255, 254)] {
             let codeword = encode(n, k, &vec![7; k]);
-            assert_eq!(decode(n, k, &codeword).0, Ok(Corrected { errors: 0 }));
+            assert_eq!(decode(n, k, &codeword).0, Ok(corrected(0, 0)));
             for index in 0..n {
                 let received = damage(&codeword, &[(index, 0x80)]);
                 assert_eq!(decode(n, k, &received).0, Err(DecodeError::Uncorrectable));
@@ -569,7 +844,7 @@ mod tests {
         let mut received = sent.clone();
         received[27..30].copy_from_slice(&other[27..30]);
         let (result, word) = decode(32, 28, &received);
-        assert_eq!(result, Ok(Corrected { errors: 2 }));
+        assert_eq!(result, Ok(corrected(2, 0)));
         assert_eq!(word, other);
         assert_ne!(word, sent);
     }
@@ -589,7 +864,7 @@ mod tests {
                 let start = Instant::now();
                 let result = rs.decode(&mut word);
                 let elapsed = start.elapsed();
-                assert_eq!(result, Ok(Corrected { errors: 2 }));
+                assert_eq!(result, Ok(corrected(2, 0)));
                 elapsed
             })
             .min()
@@ -680,7 +955,7 @@ mod tests {
             (n, k, codeword, errors) in damaged_codeword(|n, k| 0..=(n - k) / 2)
         ) {
             let (result, word) = decode(n, k, &damage(&codeword, &errors));
-            prop_assert_eq!(result, Ok(Corrected { errors: errors.len() }));
+            prop_assert_eq!(result, Ok(corrected(errors.len(), 0)));
             prop_assert_eq!(word, codeword);
         }
 
@@ -692,6 +967,95 @@ mod tests {
         ) {
             let (_, word) = decode(n, k, &damage(&codeword, &errors));
             prop_assert_ne!(word, codeword);
+        }
+
+        /// Every (e, f) with 2·e + f ≤ n − k, at random positions. The marked bytes are damaged by any
+        /// value, zero included, so some of them are right.
+        #[test]
+        fn all_errors_and_erasures_within_capacity_are_repaired(
+            (n, k, codeword, positions, sizes) in proptest::sample::select(
+                &[(32, 28), (28, 24), (32, 8), (7, 3), (20, 13), (255, 239)][..]
+            ).prop_flat_map(|(n, k)| (
+                Just(n),
+                Just(k),
+                vec_of(any::<u8>(), k).prop_map(move |data| encode(n, k, &data)),
+                Just((0..n).collect::<Vec<usize>>()).prop_shuffle(),
+                vec_of((any::<u8>(), 1..=u8::MAX), n),
+            ))
+        ) {
+            for f in 0..=n - k {
+                for e in 0..=(n - k - f) / 2 {
+                    let (erasures, rest) = positions.split_at(f);
+                    let mut damages: Vec<(usize, u8)> =
+                        erasures.iter().zip(&sizes).map(|(&i, s)| (i, s.0)).collect();
+                    let wrong_marks = damages.iter().filter(|d| d.1 != 0).count();
+                    damages.extend(rest.iter().zip(&sizes).take(e).map(|(&i, s)| (i, s.1)));
+                    let received = damage(&codeword, &damages);
+                    let (result, word) = decode_erased(n, k, &received, erasures);
+                    prop_assert_eq!(result, Ok(corrected(e, wrong_marks)), "e = {}, f = {}", e, f);
+                    prop_assert_eq!(&word, &codeword);
+                }
+            }
+        }
+
+        #[test]
+        fn erasures_on_correct_bytes_change_nothing(
+            (n, k, codeword, marks) in damaged_codeword(|n, k| 0..=n - k)
+        ) {
+            let erasures: Vec<usize> = marks.iter().map(|m| m.0).collect();
+            let (result, word) = decode_erased(n, k, &codeword, &erasures);
+            prop_assert_eq!(result, Ok(corrected(0, 0)));
+            prop_assert_eq!(word, codeword);
+        }
+
+        /// Any marks, valid or not, on any word: no panic, and no change after an error.
+        #[test]
+        fn any_erasure_list_is_handled(
+            (n, received) in (2_usize..=255).prop_flat_map(|n| (Just(n), vec_of(any::<u8>(), n))),
+            k in 1_usize..255,
+            erasures in vec_of(0_usize..300, 0..40),
+        ) {
+            let rs = ReedSolomon::new(n, 1 + k % (n - 1)).unwrap();
+            let mut word = received.clone();
+            match rs.decode_with_erasures(&mut word, &erasures) {
+                Ok(_) => prop_assert_eq!(rs.syndromes(&word), vec![Gf256::ZERO; rs.generator_tail.len()]),
+                Err(_) => prop_assert_eq!(word, received),
+            }
+        }
+
+        /// With one data byte there are only 256 codewords, so a search through all of them gives the
+        /// right answer independently: the only codeword with 2·e + f ≤ n − k, or none. This also
+        /// covers words beyond the capacity, close to another codeword, and wrongly marked bytes.
+        #[test]
+        fn erasure_decoding_matches_an_exhaustive_search(
+            (n, erasures, errors) in (2_usize..=12).prop_flat_map(|n| {
+                let indices: Vec<usize> = (0..n).collect();
+                (
+                    Just(n),
+                    proptest::sample::subsequence(indices.clone(), 0..n),
+                    proptest::sample::subsequence(indices, 0..=n),
+                )
+            }),
+            sizes in vec_of(1..=u8::MAX, 12),
+            data in any::<u8>(),
+        ) {
+            let errors: Vec<(usize, u8)> = errors.into_iter().zip(sizes).collect();
+            let received = damage(&encode(n, 1, &[data]), &errors);
+            let expected: Vec<Vec<u8>> = (0..=u8::MAX)
+                .map(|byte| encode(n, 1, &[byte]))
+                .filter(|codeword| {
+                    let unmarked_errors = (0..n)
+                        .filter(|i| !erasures.contains(i) && codeword[*i] != received[*i])
+                        .count();
+                    2 * unmarked_errors + erasures.len() < n
+                })
+                .collect();
+            prop_assert!(expected.len() <= 1);
+            let (result, word) = decode_erased(n, 1, &received, &erasures);
+            prop_assert_eq!(result.is_ok(), !expected.is_empty());
+            if let Some(codeword) = expected.first() {
+                prop_assert_eq!(&word, codeword);
+            }
         }
 
         #[test]

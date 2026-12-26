@@ -142,7 +142,7 @@ With several wrong bytes the tests give sums of such values. Taking those apart 
 | RS(32,28) | body, inner code C1 | 4 | 2 |
 
 The header gets so much because without it nothing else can be read. The two body codes look weak;
-chapter 12 (not written yet) will show how they help each other.
+[chapter 12](12-erasures-and-interleaving.md) shows how they help each other.
 
 **Limits:**
 
