@@ -4,8 +4,8 @@
 //! chapters 10 to 12; `docs/learn/README.md` lists them.
 //!
 //! The crate is `no_std` with `alloc` and has no dependencies. So far it has the field
-//! arithmetic ([`gf`]), polynomials ([`poly`]) and the Reed-Solomon encoder ([`rs`]); the decoder
-//! and the interleaver come next.
+//! arithmetic ([`gf`]), polynomials ([`poly`]) and Reed-Solomon encoding and error correction
+//! ([`rs`]); erasures and the interleaver come next.
 
 #![no_std]
 
