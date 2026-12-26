@@ -389,9 +389,11 @@ assert_eq!(decoded.stats.c1_corrected, 4);
 - **The statistics** say how many bytes C1 repaired, how many codewords it gave up on, and how many
   bytes C2 repaired. They show how close a transfer was to failing.
 - **Doubts** are the hints of the demodulator, one number per byte, where 0 means "sure". The decoder
-  first tries without them. Only if that fails does it try again, and erases the 4 most doubtful bytes
-  in each codeword that C1 cannot repair. This order matters: a wrong hint can then never lose a body
-  that would have been fine without it.
+  first tries without them, so a wrong hint can never lose a body that would have been fine without
+  it. Only if that fails does it erase the most doubtful bytes in each codeword that C1 cannot repair:
+  first 2, then 4. With 2 erasures C1 can still repair one error that nobody doubted, and it
+  still notices most of its failures. With 4 it accepts everything. So a codeword with more than 4
+  doubtful bytes is first left to C2, and gets 4 erasures only in the very last try.
 - **How we know it is right.** A test calculates the burst capacity from the parameters of C1. For every
   N it tries every burst length up to the capacity, and the longest burst at every possible start. Other
   tests make the round trip for all lengths from 0 to 560, destroy every single C1 codeword for N ≥ 7,

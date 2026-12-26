@@ -24,7 +24,6 @@
 //! **A decoded body is still untrusted.** Anyone can send a valid one, and heavy damage can be
 //! "repaired" into a body that was never sent; see [`rs`](crate::rs).
 
-use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 use core::error::Error;
@@ -46,6 +45,36 @@ const C2_PARITY_LEN: usize = C2_LEN - C2_DATA_LEN;
 const C1_LEN: usize = 32;
 const C1_DATA_LEN: usize = 28;
 const C1_PARITY_LEN: usize = C1_LEN - C1_DATA_LEN;
+
+/// How many doubtful bytes of a C1 codeword become erasures, in one try to decode the body.
+#[derive(Clone, Copy)]
+struct Marks {
+    /// The limit if C1 has enough parity to erase all doubtful bytes of the codeword.
+    few_doubts: usize,
+    /// The limit if there are more doubtful bytes than that.
+    many_doubts: usize,
+}
+
+/// The tries that use the doubts, the most trustworthy first.
+///
+/// Half of the parity for marks leaves the other half to find one more error, and C1 still notices
+/// most of its failures. With marks for all of the parity C1 accepts every word, so C2 is not told
+/// about a wrong guess. The second try therefore leaves codewords with many doubtful bytes to C2, and
+/// only the last one guesses there, too.
+const TRIES_WITH_DOUBTS: [Marks; 3] = [
+    Marks {
+        few_doubts: C1_PARITY_LEN / 2,
+        many_doubts: C1_PARITY_LEN / 2,
+    },
+    Marks {
+        few_doubts: C1_PARITY_LEN,
+        many_doubts: 0,
+    },
+    Marks {
+        few_doubts: C1_PARITY_LEN,
+        many_doubts: C1_PARITY_LEN,
+    },
+];
 
 /// The number of bytes on the air for a body of `body_len` bytes: 32 for every 24 bytes begun.
 ///
@@ -77,9 +106,10 @@ pub fn encode(body: &[u8]) -> Result<Vec<u8>, BodyTooLong> {
 /// Recovers a body of `body_len` bytes from the bytes that arrived.
 ///
 /// `doubt` says for each byte of `air` how unsure the demodulator was: 0 for a byte that it trusts,
-/// and a higher number for a byte that is more likely to be wrong. The doubts can only help. They are
-/// looked at only if the body cannot be recovered without them, and then only in codewords that C1
-/// cannot repair by itself, where the most doubtful bytes become erasures.
+/// and a higher number for a byte that is more likely to be wrong. Doubts never cost a body that can
+/// be recovered without them: they are looked at only if that fails, and then only in codewords that
+/// C1 cannot repair by itself, where the most doubtful bytes become erasures. A few tries with more
+/// and more erasures follow, and the first one that gives a valid body counts.
 ///
 /// The work and the memory are bounded by [`MAX_BODY_LEN`], whatever the arguments are.
 ///
@@ -96,19 +126,34 @@ pub fn decode(air: &[u8], doubt: &[u8], body_len: usize) -> Result<Decoded, Deco
         }
     }
     let words = from_air_order(air, C1_LEN);
-    let no_doubt = vec![0; expected];
+    let doubt = from_air_order(doubt, C1_LEN);
+    let no_marks = Marks {
+        few_doubts: 0,
+        many_doubts: 0,
+    };
     // These are exactly the steps of the Air Book. Going first, they make sure that a wrong doubt
     // never costs a body that they can recover.
-    let result = decode_words(words.clone(), &no_doubt, body_len);
-    if result.is_ok() || doubt.iter().all(|&d| d == 0) {
+    let mut result = decode_words(words.clone(), &doubt, no_marks, body_len);
+    if doubt.iter().all(|&d| d == 0) {
         return result;
     }
-    decode_words(words, &from_air_order(doubt, C1_LEN), body_len)
+    for marks in TRIES_WITH_DOUBTS {
+        if result.is_ok() {
+            break;
+        }
+        result = decode_words(words.clone(), &doubt, marks, body_len);
+    }
+    result
 }
 
 /// Steps 2 to 6 of the Air Book, section 7.3. `words` holds the C1 codewords one after the other, and
 /// `doubt` belongs to them byte by byte.
-fn decode_words(mut words: Vec<u8>, doubt: &[u8], body_len: usize) -> Result<Decoded, DecodeError> {
+fn decode_words(
+    mut words: Vec<u8>,
+    doubt: &[u8],
+    marks: Marks,
+    body_len: usize,
+) -> Result<Decoded, DecodeError> {
     let mut stats = Stats::default();
 
     let inner_code = c1();
@@ -120,7 +165,7 @@ fn decode_words(mut words: Vec<u8>, doubt: &[u8], body_len: usize) -> Result<Dec
     {
         let result = inner_code
             .decode(word)
-            .or_else(|_| inner_code.decode_with_erasures(word, &most_doubtful(doubt)));
+            .or_else(|_| inner_code.decode_with_erasures(word, &most_doubtful(doubt, marks)));
         match result {
             Ok(corrected) => stats.c1_corrected += corrected.errors + corrected.erasures,
             Err(_) => stats.c1_failed += 1,
@@ -159,14 +204,18 @@ fn decode_words(mut words: Vec<u8>, doubt: &[u8], body_len: usize) -> Result<Dec
     Ok(Decoded { body, stats })
 }
 
-/// The indices of the bytes with the highest doubt: as many as C1 can use, and none with doubt 0.
-fn most_doubtful(doubt: &[u8]) -> Vec<usize> {
+/// The indices of the bytes with the highest doubt: as many as `marks` allows, and none with doubt 0.
+fn most_doubtful(doubt: &[u8], marks: Marks) -> Vec<usize> {
     let mut indices: Vec<(usize, u8)> = (0..)
         .zip(doubt.iter().copied())
         .filter(|&(_, d)| d > 0)
         .collect();
     indices.sort_by_key(|&(_, d)| Reverse(d));
-    indices.truncate(C1_PARITY_LEN);
+    indices.truncate(if indices.len() > C1_PARITY_LEN {
+        marks.many_doubts
+    } else {
+        marks.few_doubts
+    });
     indices.into_iter().map(|(index, _)| index).collect()
 }
 
@@ -194,7 +243,7 @@ pub struct Decoded {
     pub stats: Stats,
 }
 
-/// How much the two codes had to repair. If the doubts were needed, only the second try counts.
+/// How much the two codes had to repair. If the doubts were needed, only the last try counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     /// The number of bytes that C1 changed.
@@ -259,6 +308,7 @@ impl Error for DecodeError {}
 #[allow(clippy::unwrap_used)]
 mod tests {
     use alloc::string::ToString;
+    use alloc::vec;
     use core::ops::Range;
 
     use proptest::collection::vec as vec_of;
@@ -514,6 +564,43 @@ mod tests {
                 ..Stats::default()
             }
         );
+    }
+
+    /// A doubt about a byte that is right must not use up the parity for an error without a doubt.
+    #[test]
+    fn a_needless_doubt_does_not_lose_the_body() {
+        let body = body(48);
+        let mut air = encode(&body).unwrap();
+        let mut doubt = trusted(&air);
+        for (index, d) in [(2, 200), (4, 200), (6, 0)] {
+            air[on_air(2, 0, index)] ^= 0x31;
+            doubt[on_air(2, 0, index)] = d;
+        }
+        for index in [11, 13] {
+            doubt[on_air(2, 0, index)] = 1;
+        }
+        // Without doubts, C2 finds the three errors if they are spread over both of its codewords.
+        // These three are all in the same one.
+        assert!(decode(&air, &trusted(&air), 48).is_err());
+        assert_eq!(decode(&air, &doubt, 48).unwrap().body, body);
+    }
+
+    /// C1 must not hide from C2 that a codeword with too many doubtful bytes is lost.
+    #[test]
+    fn doubts_about_destroyed_codewords_do_not_lose_the_body() {
+        let body = body(336);
+        let mut air = encode(&body).unwrap();
+        let mut doubt = trusted(&air);
+        for (word, wrong, d) in [(0, 4, 200), (1, C1_DATA_LEN, 150), (2, C1_DATA_LEN, 150)] {
+            for index in 0..wrong {
+                air[on_air(14, word, index)] ^= 0x55 + index as u8;
+                doubt[on_air(14, word, index)] = d;
+            }
+        }
+        assert!(decode(&air, &trusted(&air), 336).is_err());
+        let decoded = decode(&air, &doubt, 336).unwrap();
+        assert_eq!(decoded.body, body);
+        assert_eq!(decoded.stats.c1_failed, 2);
     }
 
     /// Bytes from the air that are close to a codeword or far from all of them, with any doubts.
