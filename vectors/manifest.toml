@@ -1,0 +1,6 @@
+# Test vectors. Schema and rules: README.md in this folder.
+# A vector is never regenerated to make a test pass; changing one is a protocol change.
+
+schema_version = 1
+
+# One [[vector]] table per WAV file. None exist yet.
