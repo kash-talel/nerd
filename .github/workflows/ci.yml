@@ -7,17 +7,29 @@ on:
 
 permissions: {}
 
+env:
+  # CI never opens an audio device: device code must refuse to open one when this is set.
+  NERD_NO_DEVICES: "1"
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  windows:
-    name: Windows · Rust
-    runs-on: windows-latest
+  test:
+    # "Windows · Rust" is a required status check in the main ruleset: do not rename it.
+    name: ${{ matrix.label }} · Rust
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: Windows, os: windows-latest, lint: true }
+          - { label: Linux, os: ubuntu-latest, lint: false }
+          - { label: macOS, os: macos-latest, lint: false }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,13 +44,66 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Format
+        if: matrix.lint
         run: cargo fmt --all --check
 
       - name: Clippy
+        if: matrix.lint
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Tests
         run: cargo test --locked --workspace
+
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: cargo doc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --no-deps
+
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The version comes from `rust-version` in the workspace manifest, so the two cannot drift.
+      - name: Rust toolchain (rust-version)
+        id: msrv
+        run: |
+          version=$(sed -n 's/^rust-version *= *"\([0-9.]*\)".*/\1/p' Cargo.toml)
+          test -n "$version" || { echo "::error::no rust-version in Cargo.toml"; exit 1; }
+          rustup toolchain install "$version" --profile minimal
+          rustup default "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build
+        env:
+          MSRV: ${{ steps.msrv.outputs.version }}
+        run: cargo "+$MSRV" build --locked --workspace --all-targets
 
   deny:
     name: Dependencies (cargo-deny)
