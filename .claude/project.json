@@ -10,9 +10,8 @@
     "titleWords": ["Crypto", "Protocol", "Frame", "FEC", "Handoff", "Release", "CI", "Pipeline", "Security"],
     "opusLabels": ["crypto", "protocol", "fec", "dsp"],
     "sensitivePrefixes": [
-      "crates/nerd-proto/", "crates/nerd-fec/", "crates/nerd-modem/src/frame", "crates/nerd/src/secret", "crates/nerd/src/keystore",
-      "crates/nerd-fec/Cargo.toml", "crates/nerd-modem/Cargo.toml", "crates/nerd-channel/Cargo.toml",
-      "crates/nerd-proto/Cargo.toml", "crates/nerd-audio/Cargo.toml", "crates/nerd/Cargo.toml",
+      "crates/nerd-proto/", "crates/nerd-fec/", "crates/nerd-modem/", "crates/nerd-audio/", "crates/nerd/",
+      "crates/nerd-channel/Cargo.toml", "crates/nerd-channel/build.rs",
       "Cargo.toml", "Cargo.lock", "deny.toml", "clippy.toml", "fuzz/", "vectors/",
       ".github/", ".claude/", ".cargo/", "docs/spec/", "SECURITY.md", "CLAUDE.md"
     ],
@@ -27,13 +26,16 @@
   "selfcheck": {
     "mustBeSensitive": [
       "crates/nerd-proto/src/kk.rs", "crates/nerd-fec/src/rs.rs", "crates/nerd-modem/src/frame.rs", "crates/nerd-modem/src/frame/header.rs",
-      "crates/nerd/src/secret.rs", "crates/nerd/src/keystore/file.rs",
-      "crates/nerd-fec/Cargo.toml", "crates/nerd-modem/Cargo.toml", "crates/nerd-channel/Cargo.toml",
-      "crates/nerd-proto/Cargo.toml", "crates/nerd-audio/Cargo.toml", "crates/nerd/Cargo.toml",
+      "crates/nerd-modem/src/lib.rs", "crates/nerd-modem/src/demod.rs", "crates/nerd-modem/src/receiver.rs",
+      "crates/nerd-audio/src/lib.rs", "crates/nerd-audio/src/wav.rs",
+      "crates/nerd/src/main.rs", "crates/nerd/src/secret.rs", "crates/nerd/src/keystore/file.rs",
+      "crates/nerd/src/tui/mod.rs", "crates/nerd/src/tui/waterfall.rs",
+      "crates/nerd-fec/Cargo.toml", "crates/nerd-modem/Cargo.toml", "crates/nerd-channel/Cargo.toml", "crates/nerd-proto/Cargo.toml", "crates/nerd-audio/Cargo.toml", "crates/nerd/Cargo.toml",
+      "crates/nerd-fec/build.rs", "crates/nerd-modem/build.rs", "crates/nerd-channel/build.rs", "crates/nerd-proto/build.rs", "crates/nerd-audio/build.rs", "crates/nerd/build.rs",
       "Cargo.toml", "Cargo.lock", "deny.toml", "clippy.toml", "fuzz/fuzz_targets/frame.rs", "vectors/v1.wav",
       ".cargo/config.toml", "docs/spec/protocol.md", "SECURITY.md"
     ],
-    "mustBeRoutine": ["README.md", "crates/nerd/src/tui/waterfall.rs", "docs/learn/README.md"],
+    "mustBeRoutine": ["README.md", "crates/nerd-channel/src/lib.rs", "docs/learn/README.md"],
     "coverage": []
   },
   "verify": {
