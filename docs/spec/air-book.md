@@ -139,11 +139,10 @@ All other kinds are unassigned.
 The eight bytes are encoded with **RS(32,8)** (P), see section 5.1, which corrects up to 12 wrong
 bytes. The 32 codeword bytes are sent in order as symbols 0 to 15. The header is not interleaved.
 
-**Maximum body length**: 560 bytes (P). It is the largest message planned in
-[#8](https://github.com/kash-talel/nerd/issues/8): a 512-byte payload record in M2, plus a 32-byte
-ephemeral key and a 16-byte tag. If #8 settles on another size, it updates this value. L = 0 is
-valid on the air: the program area is then empty. `protocol.md` decides which lengths each message
-kind accepts.
+**Maximum body length**: 560 bytes (P). It is the largest message in
+[`protocol.md`](protocol.md#8-message-sizes): an M2 with a 512-byte payload record, a 32-byte
+ephemeral key and a 16-byte tag. L = 0 is valid on the air: the program area is then empty.
+`protocol.md` decides which lengths each message kind accepts.
 
 *Note:* the header is not encrypted, and Reed-Solomon is not authentication. Anyone can play a
 valid header.
@@ -202,7 +201,7 @@ RS(n,k) corrects `e` errors and `f` erasures whenever 2e + f ≤ n − k.
   succeeds only if each C2 codeword holds at most 2 wrong bytes.
 - **N = 1.** The interleaver changes nothing, and X[0] is already a multiple of C1's generator, so
   the four C1 parity bytes are always `0x00`. Such a body is only as strong as one RS(28,24)
-  codeword. The planned v1 messages are all longer than 24 bytes.
+  codeword. The v1 messages are all longer than 24 bytes.
 - **No scrambler.** Padding and other repeated bytes produce repeated tones. Real bodies are nearly
   all ciphertext or keys, which already look random.
 
@@ -406,3 +405,14 @@ N = ceil(L / 24). All values are provisional.
 | 560 (maximum) | 24 | 768 | 384 | 0.25 | 0.80 | 19.20 | 0.10 | **20.35** |
 
 Airtime grows in steps of 24 body bytes: every body from 25 to 48 bytes takes 2.75 s.
+
+The messages of [`protocol.md`](protocol.md#8-message-sizes):
+
+| Message | Body L (bytes) | N | **Total (s)** |
+|---|--:|--:|--:|
+| M1 | 48 | 2 | **2.75** |
+| M2, 20-byte TOTP secret, label `GitHub` | 84 | 4 | **4.35** |
+| M2, smallest to largest | 59 to 560 | 3 to 24 | **3.55 to 20.35** |
+| P1 | 33 | 2 | **2.75** |
+| P2, device name of 1 to 32 bytes | 82 to 113 | 4 to 5 | **4.35 to 5.15** |
+| P3, device name of 1 to 32 bytes | 65 to 96 | 3 to 4 | **3.55 to 4.35** |

@@ -3,8 +3,8 @@
 | Document | Defines | Status |
 |---|---|---|
 | [`air-book.md`](air-book.md) | Everything on the air: signal, tones, lead-in, header, error correction, lead-out, receiver rules | Normative; values marked (P) are provisional until #34 |
-| [`protocol.md`](protocol.md) | What the body bytes mean: keys, encryption, payloads | Draft; rewritten by #8 |
-| [`handoff-v1.md`](handoff-v1.md) | How a received secret is handed to another program | Draft |
+| [`protocol.md`](protocol.md) | What the body bytes mean: identities, pairing, transfers, payload records, all cryptography | Normative; timings marked (P) are provisional until #41 |
+| [`handoff-v1.md`](handoff-v1.md) | How a received secret is handed to another program | Draft; deferred to #61 (after v1) |
 
 ## Which one wins
 
