@@ -23,7 +23,7 @@ again a byte and every division by a non-zero byte works.
 How a few extra bytes let the receiver find and repair wrong ones. Part 1 covers how the sender
 computes the extra bytes; part 2 covers how the receiver locates the wrong bytes and fixes them.
 
-### 12: Erasures and interleaving (`12-erasures-and-interleaving.md`, [#18](https://github.com/kash-talel/nerd/issues/18), [#19](https://github.com/kash-talel/nerd/issues/19), [#31](https://github.com/kash-talel/nerd/issues/31))
+### 12: Erasures and interleaving ([`12-erasures-and-interleaving.md`](12-erasures-and-interleaving.md), [#18](https://github.com/kash-talel/nerd/issues/18), [#19](https://github.com/kash-talel/nerd/issues/19), [#31](https://github.com/kash-talel/nerd/issues/31))
 
 Knowing *where* a byte is bad makes it twice as cheap to repair. Sending bytes in a shuffled order
 turns one long noise burst into small damage in many places, which the two Reed-Solomon codes can
