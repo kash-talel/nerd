@@ -46,7 +46,7 @@ Attackers are described by what they can do. One person can be several of them a
 | **Passive listener** | record all sound, forever | **Prevented**: Noise KK encrypts the record; SPAKE2 lets nobody test pairing codes on a recording | Learning that a transfer happened, when, and how long it was: **not prevented** |
 | **Active injector** | play any sound, including old recordings | **Prevented**: only the paired devices' static keys make a valid M1 or M2, and a fresh ephemeral key makes old recordings useless. Guessing a pairing code: about 1 in 14 million per window | Malformed input: **prevented** by section 5. Using up a session or a pairing attempt: **not prevented** |
 | **Relay** | forward sound live, both ways, to a far-away place | **Prevented**: the relay carries ciphertext it cannot read or change | Making two paired devices complete a transfer although they are far apart: **not prevented, not detected** |
-| **Jammer** | make noise | **Prevented**: noise cannot reveal a record or change it unnoticed | Stopping transfers and pairing: **not prevented**. **Detected** by the receiver ("transfer failed"), not by the sender |
+| **Jammer** | make noise | **Prevented**: noise cannot reveal a record or change it unnoticed | Stopping transfers and pairing: **not prevented**. **Detected** by the receiver ("transfer failed"). The sender notices only if no request arrives; it cannot tell that its answer was jammed |
 | **Thief** | take a device or a copy of its key file, later | Reading old recordings: **prevented** by forward secrecy, with the limits in 3.5 | Opening the key file: **not prevented** if the passphrase can be guessed; Argon2id only makes each guess expensive. With the key: impersonating the device, **not prevented** until its peers remove it |
 | **Local malware** | run code as the user while nerd. is used | **Not prevented** | **Not prevented** and not detected |
 
@@ -60,7 +60,8 @@ Attackers are described by what they can do. One person can be several of them a
   with the right code: see 3.2.
 - They do learn the time, the profile, the kind of each message and its exact length. The length of
   M2 gives the length of the record
-  ([#65](https://github.com/kash-talel/nerd/issues/65)).
+  ([#65](https://github.com/kash-talel/nerd/issues/65)); the lengths of P2 and P3 give the length of
+  each device's name.
 
 ### 3.2 Active injector
 
@@ -88,13 +89,15 @@ Attackers are described by what they can do. One person can be several of them a
 
 - Any loud enough noise stops a transfer. A jammed M2 also uses up the sender's session, so the user
   must arm a new one.
-- The receiver reports a failure. The sender only ever reports "sent", because it cannot know more
+- The receiver reports a failure. A sender that heard no valid M1 reports that no request arrived,
+  never "sent". Once it has sent M2 it reports "sent", because it cannot know more
   ([protocol 5.1](protocol.md#51-rules), rule 9).
 
 ### 3.5 Thief
 
 - **With the key file only**, the thief can guess passphrases offline, without limit. A strong
-  passphrase is the only protection. The file does not reveal peers or names.
+  passphrase is the only protection. The file does not reveal keys or
+  names, but it is not padded, so its size shows roughly how many peers there are.
 - **An old copy counts too.** Changing the passphrase or removing a peer does not change backups or
   old disk blocks. An old copy still opens with its old passphrase, and shows its old peer list.
 - **With a device's private key**, the thief can act as that device towards its peers, as receiver
@@ -131,7 +134,8 @@ These are accepted for v1 and are stated to users in plain words.
 1. **Relaying is not prevented**, and not detected.
 2. **Jamming is not prevented.** Neither is using up a session or a pairing window.
 3. **Metadata leaks**: that a transfer or a pairing happened, when, and how long it was, which gives
-   the record's length.
+   the record's length or the length of the device names. The key file's size hints at the number of
+   peers.
 4. **Loudness is not secrecy.** No profile hides a transfer.
 5. **A weak passphrase** gives the key file to whoever has a copy of it.
 6. **A stolen, unlocked identity key** works until every peer has removed it. There is no revocation
@@ -144,6 +148,8 @@ These are accepted for v1 and are stated to users in plain words.
 10. **No post-quantum protection.** A recording made today could be opened by a future quantum
     computer.
 11. **Malware on either device** wins.
+12. **An older key file can be put back** by whoever can write to its directory, which can bring back
+    a removed peer. They can also delete the file. nerd. does not detect either.
 
 ## 5. Rules for untrusted input
 
@@ -156,16 +162,16 @@ last column and names the broken rule by its number.
 
 | # | Rule | How to check a pull request |
 |---|---|---|
-| **U1** | **No panic on any input.** | No `unwrap`, `expect`, `panic!`, `assert!`, `unreachable!` or `todo!` that input can reach, and no `#[allow]` of the panic lints outside tests. Indexing, slicing, division and arithmetic on input-derived values use the checked forms (`get`, `checked_*`), or a check just before proves them safe. Clippy does **not** find these. |
+| **U1** | **No panic on any input.** | No `unwrap`, `expect`, `panic!`, `assert!`, `unreachable!` or `todo!` that input can reach, and no `#[allow]` of the panic lints outside tests. Indexing, slicing, division and arithmetic on input-derived values use the checked forms (`get`, `checked_*`), or a check just before proves them safe. The lints enabled in `Cargo.toml` do **not** find these. |
 | **U2** | **Samples are cleaned first.** NaN and infinity become 0.0, other values are clamped to [-1, 1]. | One function does it, at the entry of the receiver, for the microphone and WAV files alike. A test feeds NaN, infinity and huge values. |
-| **U3** | **Every allocation has a cap** that is a constant or comes from the profile. | No `with_capacity`, `resize`, `collect` or growing buffer sized by an unchecked value. The header's L is used only after check 7 of the [Air Book](air-book.md#72-header). Queues between threads are bounded. Caps: table below. |
+| **U3** | **Every allocation has a cap** that is a constant or comes from the profile. | No `with_capacity`, `resize`, `collect` or growing buffer sized by an unchecked value. The header's L is used only after check 7 of the [Air Book](air-book.md#72-header). Queues between threads are bounded. The length declared in a WAV file's header is checked against the cap before anything is allocated from it. Caps: table below. |
 | **U4** | **Work is bounded**: at most a constant amount per sample block of a given size, whatever the samples are. | Every loop ends at a constant or at a length already checked. No recursion on input. The new search after a failure starts later than the one before ([Air Book 7.4](air-book.md#74-output)). |
 | **U5** | **Cheap checks come before cryptography.** | Message kind and body length are checked against [protocol 8](protocol.md#8-message-sizes) before any key operation; the key file's size and Argon2id parameters before Argon2id runs. |
 | **U6** | **All or nothing.** | Body bytes leave the air decoder only when the whole body is accepted. Decrypted bytes leave the crypto code only when the tag or `mac` is valid. No partial or "best effort" output, not even for debugging. |
 | **U7** | **Errors carry no content.** | Error types hold no body, plaintext or key bytes, and no text from the message. Air errors may name the failure and carry numbers (kind, length, counts, levels). A failed transfer says only "transfer failed", a failed pairing only the message of [protocol 4.3](protocol.md#43-rules), rule 8. |
-| **U8** | **Reject, never repair.** | An unknown, duplicate, out-of-order, left-over or non-canonical element is an error. Text is checked as *plain text* or as a name ([protocol 2](protocol.md#2-identity)) before anything shows or stores it. |
+| **U8** | **Reject, never repair.** | An unknown, duplicate, out-of-order, left-over or non-canonical element is an error. Labels, usernames and issuers are checked as *plain text*, and names as names ([protocol 2](protocol.md#2-identity)), before anything shows or stores them. A record's secret may contain control characters such as line breaks; S8 covers showing it. |
 | **U9** | **Bad input gets no answer.** | No failure is reported over the air. The only sounds that input can cause are the answers and repeats of [protocol 7](protocol.md#7-lost-messages-and-timing), with at most 3 sends of a message. An invalid M1 or P1 changes no session state. |
-| **U10** | **Every decoder is fuzzed.** | A new or changed function that takes samples, symbols, body bytes, a message or a record is covered by a fuzz target in the CI smoke job (harness: [#20](https://github.com/kash-talel/nerd/issues/20)). If the harness does not exist yet, the pull request names the issue that adds the target. Every crash found becomes a regression test. The key-file decoder SHOULD have a target too. |
+| **U10** | **Every decoder is fuzzed.** | A new or changed function that takes samples, a WAV file, symbols, body bytes, a message or a record is covered by a fuzz target in the CI smoke job (harness: [#20](https://github.com/kash-talel/nerd/issues/20)). If the harness does not exist yet, the pull request names the issue that adds the target. Every crash found becomes a regression test. The key-file decoder SHOULD have a target too. |
 
 Caps for the `audible` profile. They are copied for convenience; the linked documents win.
 
@@ -178,9 +184,7 @@ Caps for the `audible` profile. They are copied for convenience; the linked docu
 | Name | 32 bytes | [protocol 2](protocol.md#2-identity) |
 | Key file | 4 839 bytes, 64 peers | [protocol 3.3](protocol.md#33-encrypted-payload) |
 | Argon2id memory | 1 GiB | [protocol 3.2](protocol.md#32-format-version-1) |
-
-A WAV file's header is untrusted too: its declared length MUST be checked against a fixed limit before
-anything is allocated from it.
+| Length of a WAV file | 120 s by default | [#25](https://github.com/kash-talel/nerd/issues/25) |
 
 ## 6. Rules for secrets
 
@@ -194,13 +198,13 @@ out of the payload are not secrets in this sense.
 | **S1** | **Secrets live in erasing types** (`zeroize`, `secrecy`) from the moment they exist. | No secret in a plain `String`, `Vec<u8>` or array that is dropped without being erased, including temporary values and function results. Buffers get their full capacity at the start, because growing one leaves an unerased copy. |
 | **S2** | **Secrets are erased as soon as they are no longer needed.** | Each secret has a visible end of life: for example, the sender erases the record once M2 is built. Crates use the erasing features required by [protocol 10](protocol.md#10-crates). The only known exceptions are the inner states of `snow` and `spake2` (#66). |
 | **S3** | **No readable `Debug`, `Display` or serialisation.** | A type that contains a secret does not derive `Debug` or `Serialize`; its `Debug` prints a fixed placeholder. A test formats it and looks for the secret's bytes. |
-| **S4** | **No secret in logs, errors, panic messages or `--json` output**, at any log level. | Every new log, error or JSON field is a public value: a count, level, state, type, label, peer name, public key or fingerprint. |
+| **S4** | **No secret in logs, errors, panic messages or `--json` output**, at any log level. | Every new log, error or JSON field is a count, level, state or type, or one of: label, peer name, public key, fingerprint. Those four are not secrets but are still private (section 2): they appear only in what a command shows its user (terminal or `--json`), never in a log or crash report. |
 | **S5** | **Only the key file reaches the disk**, encrypted. | No secret in a temporary, state, configuration, cache or crash file. In WAV file mode, only the messages' sound is written, never keys or session state. |
-| **S6** | **Secrets are never command-line arguments.** Other programs and the shell history can see those. | Record secrets come from a prompt or standard input, passphrases from a prompt. Exception: a pairing code MAY be an argument, because it is worthless once its window closes. `NERD_PASSPHRASE` is for tests, and its help text says it is unsafe for real use. |
+| **S6** | **Secrets are never command-line arguments.** Other programs and the shell history can see those. | Record secrets come from a prompt or standard input, passphrases from a prompt. Exception: a pairing code MAY be an argument, because it is worthless once its window closes. Until then another program on that machine can read it, so the code can also be typed at a prompt, and the help text says why that is safer. `NERD_PASSPHRASE` is for tests, and its help text says it is unsafe for real use. |
 | **S7** | **Prompts do not echo.** | Passphrase and record-secret prompts show nothing, not even the length, and the terminal's echo is restored on exit, error and panic. The pairing code MAY echo. A passphrase prompt never falls back to an echoing read. |
 | **S8** | **Showing a secret takes an explicit action**, each time. | Default output has the record's type and label and the peer, nothing else of the record. The TUI shows a mask of fixed width until the user reveals the secret; for a `totp` record it MAY show the current one-time code, never the shared secret. Control characters never reach the terminal ([protocol 6](protocol.md#6-payload-record)). |
 | **S9** | **The TUI shows secrets only on the alternate screen**, so they do not stay in the scrollback. | The terminal is restored on exit, error **and panic**. Hiding, timing out and quitting overwrite the secret's cells before the alternate screen is left. Snapshot tests use made-up secrets and check that the masked state has no secret bytes. |
-| **S10** | **The clipboard is used only on request, and cleared.** | Cleared after 30 seconds, and on normal exit if that is earlier, but only if it still holds nerd.'s value. A command that copies does not exit before it has cleared. Where the system allows it, the value is kept out of clipboard history and cloud sync; where it does not, the documentation says so. |
+| **S10** | **The clipboard is used only on request, and cleared.** | Cleared after 30 seconds, or earlier on exit, error, panic or a handled interrupt such as Ctrl-C, but only if it still holds nerd.'s value. A command that copies does not exit before it has cleared. Where the system allows it, the value is kept out of clipboard history and cloud sync; where it does not, the documentation says so. |
 | **S11** | **Tags and codes are compared in constant time.** | No `==` on a tag, `mac`, key or other secret. |
 | **S12** | **Randomness comes only from the operating system**, and its failure stops the operation. | No other generator and no fallback for keys, salts, nonces or codes. Fixed randomness for tests cannot be reached from the released binary. Tests and vectors contain only made-up or published test secrets. |
 
