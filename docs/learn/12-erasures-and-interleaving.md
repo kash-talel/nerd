@@ -5,11 +5,12 @@ is about making its work easier.
 
 - **[Part 1](#part-1-erasures)** is about erasures: what the decoder gains when somebody tells it which
   bytes are bad.
-- **Part 2** (not written yet, [#19](https://github.com/kash-talel/nerd/issues/19)) is about
-  interleaving: how the order of the bytes turns one long noise into small damage in many places.
+- **[Part 2](#part-2-interleaving)** is about interleaving: how the order of the bytes turns one long
+  noise into small damage in many places, and how two codes work together.
 
-The code for part 1 is `decode_with_erasures` in [`rs.rs`](../../crates/nerd-fec/src/rs.rs). As in
-chapter 11, every `+` and `·` is the GF(256) kind, so `+` is XOR.
+The code for part 1 is `decode_with_erasures` in [`rs.rs`](../../crates/nerd-fec/src/rs.rs). Part 2 is
+in [`interleave.rs`](../../crates/nerd-fec/src/interleave.rs) and
+[`circ.rs`](../../crates/nerd-fec/src/circ.rs). As in chapter 11, every `+` and `·` is the GF(256) kind, so `+` is XOR.
 
 # Part 1: erasures
 
@@ -217,3 +218,203 @@ nothing to repair even one real error.
 **4. RS(28,24) succeeds with 4 erasures. What do we know about the 24 data bytes?**
 Only that they are the ones that fit the unmarked bytes. There was no parity left to notice an error in
 those.
+
+# Part 2: interleaving
+
+## Bursts
+
+A door slams. For 100 ms the microphone hears nothing else. Damage like this, many bytes in a row, is
+called a **burst**.
+
+nerd. sends one symbol of 2 bytes every 50 ms. A noise of 100 ms rarely starts exactly at the start of
+a symbol, so it can touch 3 symbols, which is 6 bytes. RS(32,28) repairs 2 wrong bytes. If codewords
+were sent one after the other, all 6 could be in the same codeword, and that codeword would be lost.
+Its neighbours would have parity bytes left over that nobody needs.
+
+So the problem is not that there is too much damage. It is badly distributed.
+
+## The idea
+
+Three friends each write you a letter, and one page of the pile will get lost. If each letter is on
+its own page, one letter is gone. If every page has some lines of each letter, every letter has a small
+gap that you can guess.
+
+**Interleaving** does this with codewords. Write them as the rows of a table, and send the table column
+by column:
+
+```
+write rows      a b c d              send columns     aA bB cC dD
+                A B C D
+```
+
+Bytes that are neighbours on the air now belong to different codewords. The receiver puts them back
+into the table, and a burst becomes a few wrong bytes in every row. No byte is added, so this is free.
+The price is waiting: the first row is complete only when the last column has arrived.
+
+The number of rows is called the **depth**. The deeper the table, the longer the burst it can take. In
+nerd. the depth is N, the number of codewords in the message.
+
+## Two codes
+
+The CD has two Reed-Solomon codes with an interleaver between them, and calls this CIRC. nerd. has a
+smaller version, "CIRC-lite". With N = ceil(L / 24) for a body of L bytes, the sender does this:
+
+| Step | What happens | Bytes afterwards |
+|---|---|---:|
+| Pad | Add zeros up to a multiple of 24 | 24·N |
+| **C2**, the outer code | Every 24 bytes become a codeword of RS(28,24) | 28·N |
+| **Interleaver** | Write the N codewords as rows, read columns | 28·N |
+| **C1**, the inner code | Every 28 bytes become a codeword of RS(32,28) | 32·N |
+| **Transmission order** | Write those N codewords as rows, read columns | 32·N |
+
+There are two shuffles, and they have different jobs:
+
+- **The transmission order** protects C1 against bursts. Every second column is read from bottom to top.
+  This does not change the strength against bursts. It makes every codeword use the high and the low
+  tones equally.
+- **The interleaver** protects C2 against failures of C1. Bytes that were together in one C1 codeword
+  belong to many different C2 codewords.
+
+The receiver does everything in the opposite order. C1 comes first and repairs the small damage. When
+it fails on a codeword, it does not know which bytes are wrong, but it knows that something is. So it
+**marks all 28 data bytes as erasures**. The interleaver spreads the marks, and C2 gets a few in each
+codeword. From part 1 we know that marked bytes cost only half as much to repair.
+
+## A burst by hand
+
+This is the example with N = 2 from the [Air Book](../spec/air-book.md#interleaving-with-n--2). The
+bytes on the air start like this, and the four in brackets are hit by a burst:
+
+```
+A       00 0E [26 18 01 0F] 27 19 02 10 …
+```
+
+Back in the table of C1 codewords:
+
+```
+Y[0]    00 [18] [01] 19  02 …
+Y[1]    0E [26] [0F] 27  10 …
+```
+
+Each codeword has 2 wrong bytes, and C1 repairs both.
+
+## The burst capacity
+
+How long can a burst be if it must be repaired *for certain*, wherever it starts?
+
+- One column has N bytes, one from each C1 codeword.
+- A burst of 2·N bytes covers two columns. If it starts in the middle of a column, it covers the end of
+  that column, the whole next one, and the start of the third. The first and third are read in the same
+  direction, so the two parts belong to different codewords. It is 2 bytes per codeword again.
+- C1 repairs (n − k) / 2 = (32 − 28) / 2 = 2 bytes per codeword.
+
+So the capacity is
+
+```
+B = (n − k) / 2 · N = 2·N bytes = N symbols
+```
+
+A noise that starts inside a symbol also damages the rest of that symbol. So the noise itself may last
+one symbol less, (N − 1) · 50 ms:
+
+| Message | N | Burst capacity B | Noise that is always repaired |
+|---|---:|---:|---:|
+| Shortest possible | 1 | 2 bytes | none |
+| M1 (48 bytes) | 2 | 4 bytes | 50 ms |
+| 49 to 72 bytes | 3 | 6 bytes | 100 ms |
+| 145 to 168 bytes | 7 | 14 bytes | 300 ms |
+| Longest (560 bytes) | 24 | 48 bytes | 1.15 s |
+
+Our door slam of 100 ms is safe from N = 3 on. In a shorter message it needs some luck: the slam must
+not make too many bytes wrong.
+
+This calculation uses C1 alone and assumes that the rest of the message arrived intact. C2 often
+repairs longer bursts, but that depends on where they are.
+
+## What C2 adds
+
+One failed C1 codeword puts 28 marks into N different C2 codewords, so each gets at most ceil(28 / N).
+C2 has 4 parity bytes and can fill in 4 erasures:
+
+| N | Marks in one C2 codeword | Can C2 replace a whole C1 codeword? |
+|---:|---:|---|
+| 2 | 14 | no |
+| 6 | 5 | no |
+| 7 | 4 | yes |
+| 14 | 2 | yes |
+| 24 | 2 | yes |
+
+With more than 4 marks, C2 ignores them and looks for errors in the bytes as they arrived. That is
+often enough: C1 also fails when only 3 of its bytes are wrong, and those 3 are now spread over
+different C2 codewords.
+
+### Random errors
+
+Bursts are not the only damage. In a noisy room, single bytes are wrong here and there. We simulated
+100 000 bodies for each line, in which every byte was wrong with the same probability:
+
+| Wrong bytes | N | C1 gave up at least once | Body lost in the end |
+|---:|---:|---:|---:|
+| 1 % | 1 | 0.4 % | 0.3 % |
+| 1 % | 2 | 0.8 % | 0.1 % |
+| 1 % | 7 | 2.8 % | 0.006 % |
+| 1 % | 24 | 9.2 % | none |
+| 3 % | 1 | 7.2 % | 5.2 % |
+| 3 % | 2 | 13 % | 3.3 % |
+| 3 % | 7 | 40 % | 2.3 % |
+| 3 % | 24 | 82 % | 2.3 % |
+
+The documented rate is **1 % wrong bytes, for bodies of 145 bytes or more (N ≥ 7)**: fewer than 1 body
+in 10 000 is lost. The third column shows roughly what would happen without C2. A long message has many
+codewords, so it is likely that C1 fails somewhere, and C2 repairs almost all of these cases.
+
+## In the code: both codes together
+
+```rust
+use nerd_fec::circ;
+
+let body = [7; 48];
+let mut air = circ::encode(&body)?;
+air[10..14].fill(0xFF);                              // a burst
+let doubt = vec![0; air.len()];                      // no hints from the demodulator
+let decoded = circ::decode(&air, &doubt, body.len())?;
+assert_eq!(decoded.body, body);
+assert_eq!(decoded.stats.c1_corrected, 4);
+```
+
+- **The length is checked first.** The length of the body comes from the header, and anyone can send a
+  header. `decode` refuses more than 560 before it reserves any memory.
+- **All or nothing.** If one C2 codeword fails, no byte of the body comes out, only the statistics. The
+  padding must be zero, too: anything else means that a repair went wrong or the sender is not nerd.
+- **The statistics** say how many bytes C1 repaired, how many codewords it gave up on, and how many
+  bytes C2 repaired. They show how close a transfer was to failing.
+- **Doubts** are the hints of the demodulator, one number per byte, where 0 means "sure". The decoder
+  first tries without them, so a wrong hint can never lose a body that would have been fine without
+  it. Only if that fails does it erase the most doubtful bytes in each codeword that C1 cannot repair:
+  first 2, then 4. With 2 erasures C1 can still repair one error that nobody doubted, and it
+  still notices most of its failures. With 4 it accepts everything. So a codeword with more than 4
+  doubtful bytes is first left to C2, and gets 4 erasures only in the very last try.
+- **How we know it is right.** A test calculates the burst capacity from the parameters of C1. For every
+  N it tries every burst length up to the capacity, and the longest burst at every possible start. Other
+  tests make the round trip for all lengths from 0 to 560, destroy every single C1 codeword for N ≥ 7,
+  and feed random bytes with random doubts to the decoder.
+
+## Check yourself: interleaving
+
+**1. Does interleaving reduce the number of wrong bytes?**
+No. It only distributes them, so that no codeword gets more than it can repair.
+
+**2. A body has 100 bytes. What is its burst capacity?**
+N = ceil(100 / 24) = 5, so 10 bytes, or 5 symbols.
+
+**3. Why does C1 mark all 28 bytes, although probably only a few are wrong?**
+It failed, so it does not know which ones. Marking all of them is cheap for C2 if they are spread over
+many codewords.
+
+**4. Why do long messages survive longer bursts than short ones?**
+The depth of the table is the number of codewords. With more rows, neighbours on the air are further
+apart in the message.
+
+**5. C1 is given 3 wrong bytes and finds a different codeword that fits. What happens?**
+This is the miscorrection of chapter 11. C1 reports success and marks nothing, so C2 has to find the
+wrong bytes without help. If it cannot, the body is refused, or the encryption layer rejects it.
