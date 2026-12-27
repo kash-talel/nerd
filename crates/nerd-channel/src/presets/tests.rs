@@ -19,6 +19,20 @@ fn every_preset_is_deterministic_per_seed() {
 }
 
 #[test]
+fn no_preset_exceeds_full_scale() {
+    // The quiet input makes the gain control of `hostile` turn up before a burst arrives.
+    for amplitude in [0.02, 0.9] {
+        let input = tone(2_000.0, amplitude, 48_000);
+        for (name, preset) in ALL {
+            for seed in 0..2 {
+                let out = preset(seed).run(&input);
+                assert!(out.iter().all(|x| x.abs() <= 1.0), "{name}, seed {seed}");
+            }
+        }
+    }
+}
+
+#[test]
 fn every_preset_leaves_an_empty_input_without_nan() {
     for (name, preset) in ALL {
         assert!(
@@ -37,7 +51,7 @@ fn the_hostile_preset_gives_the_same_bits_on_every_system() {
     let out = hostile(SEED).run(&input);
     assert_eq!(
         fingerprint(&out),
-        5_406_188_700_592_571_753,
+        16_580_419_960_587_184_324,
         "length {}",
         out.len()
     );

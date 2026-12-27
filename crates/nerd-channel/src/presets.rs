@@ -7,6 +7,8 @@
 //! speaker and microphone, the room, hiss, sudden noises, and then what the recording machine does to
 //! the samples. Hiss comes before the bursts, so that they do not count as signal when
 //! [`Awgn`] measures it.
+//!
+//! Every preset ends with a [`Clip`] at 1, as a recording cannot hold a larger sample.
 
 use crate::{
     Agc, Awgn, Bursts, Channel, Clip, ClockDrift, Gain, LaptopResponse, NoiseSuppressor, Offset,
@@ -41,6 +43,7 @@ pub fn quiet_desk(seed: u64) -> Channel {
     unknown_start(seed)
         .then(RoomEcho::dry())
         .then(Awgn { snr_db: 30.0 })
+        .then(Clip { level: 1.0 })
 }
 
 /// A furnished office: clocks 20 ppm apart, the echo of [`RoomEcho::living_room`], hiss at 20 dB SNR
@@ -56,6 +59,7 @@ pub fn office(seed: u64) -> Channel {
             duration_ms: 15.0,
             level_db: -24.0,
         })
+        .then(Clip { level: 1.0 })
 }
 
 /// A café: clocks 40 ppm apart, a room that rings for 0.6 s, loud background at 10 dB SNR and cups
@@ -75,6 +79,7 @@ pub fn cafe(seed: u64) -> Channel {
             duration_ms: 40.0,
             level_db: -14.0,
         })
+        .then(Clip { level: 1.0 })
 }
 
 /// A kitchen with hard surfaces: the echo of [`RoomEcho::kitchen`], little hiss (25 dB SNR) and now
@@ -89,11 +94,12 @@ pub fn echoey_kitchen(seed: u64) -> Channel {
             duration_ms: 150.0,
             level_db: -10.0,
         })
+        .then(Clip { level: 1.0 })
 }
 
 /// The normal use: one laptop sends to another a metre away. Clocks 100 ppm apart, the small speaker
 /// and microphone of [`LaptopResponse`], the echo of a furnished room with a weaker direct sound, hiss
-/// at 25 dB SNR, and a microphone that clips at 1.
+/// at 25 dB SNR.
 #[must_use]
 pub fn laptop_to_laptop_1m(seed: u64) -> Channel {
     unknown_start(seed)
@@ -136,6 +142,7 @@ pub fn hostile(seed: u64) -> Channel {
             after_ms: 500.0,
             attenuation_db: 18.0,
         })
+        .then(Clip { level: 1.0 })
 }
 
 #[cfg(test)]

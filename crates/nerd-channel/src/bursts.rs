@@ -15,7 +15,7 @@ const MAX_DURATION_MS: f64 = 2_000.0;
 ///
 /// The input is cut into as many equal slots as there are bursts, and each slot gets one burst at a
 /// random place in it. So the bursts are spread over the whole signal and, while they are shorter
-/// than a slot, do not overlap. There are `rate_hz` times the input's seconds of them; a fraction of
+/// than a slot, do not overlap. A longer one starts anywhere in its slot and runs into the next. There are `rate_hz` times the input's seconds of them; a fraction of
 /// a burst is rounded up or down at random, so that the average over many seeds is exact.
 ///
 /// A burst is white Gaussian noise that starts at once and fades by 20 dB over `duration_ms`, then
@@ -58,7 +58,9 @@ impl Stage for Bursts {
         // Where slot `index` starts. In u128, as the product of two lengths may not fit in a usize.
         let edge = |index: usize| (index as u128 * input.len() as u128 / count as u128) as usize;
         for index in 0..count {
-            let room = (edge(index + 1) - edge(index)).saturating_sub(duration);
+            let slot = edge(index + 1) - edge(index);
+            // A burst that does not fit starts anywhere in its slot and runs on past the end of it.
+            let room = slot.checked_sub(duration).unwrap_or(slot - 1);
             let room = u32::try_from(room).unwrap_or(u32::MAX);
             let start = edge(index) + draw(&(0..=room), rng) as usize;
             let mut noise = [0.0; 2];

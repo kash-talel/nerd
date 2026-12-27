@@ -130,3 +130,20 @@ fn extreme_and_broken_settings() {
         assert!(out.len() == 2 && out.iter().all(|x| x.is_nan()));
     }
 }
+
+#[test]
+fn a_short_pause_does_not_make_a_tone_new() {
+    // 40 ms of the same tone, again and again. The limits are documented on the type.
+    let change = |pause_ms: usize| {
+        let mut input = Vec::new();
+        while input.len() < 3 * SECOND {
+            input.extend(tone(2_000.0, 0.5, 1_920));
+            input.extend(vec![0.0; pause_ms * 48]);
+        }
+        let out = heard(suppressor(500.0, 20.0), &input);
+        rms_db(&out[SECOND..]) - rms_db(&input[SECOND..])
+    };
+    assert_abs_diff_eq!(change(10), -20.0, epsilon = 0.5);
+    assert_abs_diff_eq!(change(50), -20.0, epsilon = 0.5);
+    assert_abs_diff_eq!(change(100), 0.0, epsilon = 0.5);
+}

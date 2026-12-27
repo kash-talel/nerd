@@ -84,6 +84,14 @@ fn bursts_are_added_to_the_signal_and_their_places_follow_the_seed() {
 }
 
 #[test]
+fn a_burst_longer_than_its_slot_still_starts_at_a_random_place() {
+    let starts: std::collections::BTreeSet<_> = (0..5)
+        .map(|seed| runs(&heard(seed, bursts(1.0, 1_500.0, 0.0), &[0.0; 48_000]))[0].0)
+        .collect();
+    assert_eq!(starts.len(), 5, "{starts:?}");
+}
+
+#[test]
 fn extreme_and_broken_settings() {
     let input = [0.25; 4_800];
     for stage in [

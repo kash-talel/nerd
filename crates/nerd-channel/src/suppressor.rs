@@ -30,8 +30,9 @@ const MAX_AFTER_MS: f64 = 60_000.0;
 /// Limits of this model. It is not the suppressor of any operating system, which are secret, and
 /// often neural networks:
 /// - It decides for each pitch on its own and switches at once, with no smooth change of gain.
-/// - It only sees pitches to about 47 Hz and moments to about 21 ms. The same tone sent again after a
-///   pause of 10 ms counts as never having stopped.
+/// - It only sees pitches to about 47 Hz and moments to about 21 ms, and the smoothing makes it slow to
+///   notice a pause: a tone that comes back after 50 ms or less counts as never having stopped. It
+///   passes untouched only after pauses of about 100 ms.
 /// - A sound that is steady from the start passes for the first `after_ms`, where real suppressors may
 ///   already know the hiss of the room.
 ///

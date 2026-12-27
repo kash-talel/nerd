@@ -492,7 +492,8 @@ With `after_ms: 500.0` and `attenuation_db: 20.0`:
 
 Real suppressors are secret, differ between systems, and are often neural networks. This one only has
 the property that hurts a modem most. It switches each pitch at once, sees nothing finer than about
-47 Hz and 21 ms, and takes a tone repeated after a 10 ms pause for one that never stopped. Passing
+47 Hz and 21 ms, and is slow to notice a pause: it takes a tone repeated after 50 ms or less for one
+that never stopped, and lets it pass untouched only after pauses of about 100 ms. Passing
 this test is not a promise about a real laptop. Turn such processing off where you can.
 
 ## Sudden noises
@@ -528,9 +529,10 @@ let heard = presets::office(7).run(&sound);
 | `office` | furnished office, somebody typing | clock drift 20 ppm, echo, hiss at 20 dB, clicks |
 | `cafe` | loud public room | drift 40 ppm, echo, hiss at 10 dB, cups (no voices) |
 | `echoey_kitchen` | hard surfaces | long echo, hiss at 25 dB, doors and pans |
-| `laptop_to_laptop_1m` | the normal use | drift 100 ppm, laptop speaker and microphone, echo, hiss at 25 dB, clipping |
+| `laptop_to_laptop_1m` | the normal use | drift 100 ppm, laptop speaker and microphone, echo, hiss at 25 dB |
 | `hostile` | everything at once | all of the above in harsh form, AGC and noise suppression |
 
 The order of the stages is the order the sound meets them: sender's clock, speaker and microphone,
-room, noise, then the recording machine's processing. None of these presets is a measurement of a real
+room, noise, then the recording machine's processing. Each preset ends by clipping at 1, the largest
+sample a recording can hold. None of these presets is a measurement of a real
 place. `hostile` is there to see how the receiver fails, not to promise that it succeeds.
