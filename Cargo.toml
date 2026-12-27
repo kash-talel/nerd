@@ -22,7 +22,7 @@ nerd-proto = { path = "crates/nerd-proto", version = "0.0.0" }
 approx = "0.5"
 insta = "1.49"
 proptest = { version = "1.11", default-features = false, features = ["std"] }
-rand_chacha = "0.9"
+rand_chacha = "0.10"
 reed-solomon = "0.2.1"
 
 [workspace.lints.rust]
