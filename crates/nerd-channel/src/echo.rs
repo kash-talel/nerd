@@ -14,8 +14,9 @@ const MAX_RT60_S: f64 = 10.0;
 const EARLY_DELAYS: std::ops::RangeInclusive<u32> = 48..=1_440;
 /// The part of the echo's energy that the early reflections carry. The tail has the rest.
 const EARLY_SHARE: f64 = 0.3;
-/// The input is rounded to steps of 2^-20 of its peak (rounded up to a power of two): -120 dB.
-const INPUT_BITS: i32 = 20;
+/// The input is rounded to steps of 2^-18 of its peak (rounded up to a power of two): -108 dB.
+/// Finer steps would let the FFT's error reach one half for the worst input of the longest echo.
+const INPUT_BITS: i32 = 18;
 /// The impulse response is rounded to steps of 2^-22.
 const RESPONSE_BITS: i32 = 22;
 
@@ -30,6 +31,10 @@ const RESPONSE_BITS: i32 = 22;
 /// The output is longer than the input by one sample less than the response, about `rt60_s`, because
 /// the room rings on after the sound stops. An empty input stays empty. If a sample is infinite or
 /// not a number, every output sample is NaN, to keep a broken signal visible.
+///
+/// An [`Awgn`](crate::Awgn) after this stage counts the ringing as signal. The ringing is quieter than
+/// the sound itself, so the measured power drops and the noise gets quieter: while the sound plays,
+/// the real SNR is higher than `snr_db`, by several dB for a short sound in a room that rings long.
 #[derive(Clone, Debug)]
 pub struct RoomEcho {
     /// The seconds the echo takes to fall by 60 dB. The response ends there. Zero, less, or not a

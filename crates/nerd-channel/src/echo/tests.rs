@@ -4,7 +4,9 @@ use approx::{assert_abs_diff_eq, assert_relative_eq};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{RngCore, SeedableRng};
 
-use super::{EARLY_DELAYS, SAMPLE_RATE, convolve, convolve_whole, energy};
+use super::{
+    EARLY_DELAYS, INPUT_BITS, RESPONSE_BITS, SAMPLE_RATE, convolve, convolve_whole, energy,
+};
 use crate::tests::fingerprint;
 use crate::{Channel, RoomEcho};
 
@@ -159,30 +161,37 @@ fn fft_convolution_equals_direct_convolution() {
 }
 
 /// The promise of identical bits rests on this: the FFT's error never reaches one half, even for the
-/// longest response, at full level, and for a tone, whose energy sits in one place of the spectrum.
+/// longest response, at full level, for a tone, whose energy sits in one place of the spectrum, and
+/// for the input that gives the largest output of all: the signs of the reversed response.
 #[test]
 fn convolution_of_whole_numbers_is_exact() {
-    let full = 1_048_576.0;
+    let full = libm::ldexp(1.0, INPUT_BITS);
     let tone: Vec<f64> = (0..150_000)
         .map(|n| (full * libm::sin(f64::from(n) * std::f64::consts::TAU / 24.0)).round())
         .collect();
     let longest = RoomEcho {
         rt60_s: 10.0,
+        direct_to_reverb_db: f64::NEG_INFINITY,
         ..RoomEcho::bathroom()
     };
     for echo in [RoomEcho::dry(), RoomEcho::bathroom(), longest] {
         let h: Vec<f64> = response(&echo, SEED)
             .iter()
-            .map(|x| (x * 4_194_304.0).round())
+            .map(|x| (x * libm::ldexp(1.0, RESPONSE_BITS)).round())
             .collect();
+        let largest = h.iter().rev().map(|x| full.copysign(*x)).collect();
         for input in [
+            largest,
             random_whole(SEED, 150_000, full),
             vec![full; 150_000],
             tone.clone(),
         ] {
             let output = convolve_whole(&input, &h);
             // A direct sum for every sample would take minutes.
-            for n in (0..output.len()).step_by(output.len() / 50) {
+            let step = output.len() / 50;
+            // The largest output of the first input is at the end of the response.
+            let peak = h.len() - 1;
+            for n in (0..output.len()).step_by(step).chain([peak]) {
                 assert_eq!(output[n] as i64, direct_whole(&input, &h, n), "sample {n}");
             }
         }
@@ -274,7 +283,7 @@ fn the_same_seed_gives_the_same_echo_on_every_system() {
         .collect();
     let mut channel = Channel::new(SEED).then(RoomEcho::living_room());
     let output = channel.run(&input);
-    assert_eq!(fingerprint(&output), 12_131_579_485_754_734_224);
+    assert_eq!(fingerprint(&output), 10_924_314_690_046_950_434);
     assert_eq!(channel.run(&input), output);
     let other_room = Channel::new(SEED + 1)
         .then(RoomEcho::living_room())

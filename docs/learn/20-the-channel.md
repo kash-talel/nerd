@@ -187,6 +187,10 @@ This "one scaled copy per sample, all added" is called **convolution**. The reco
 convolved with the impulse response. It is longer than the sound, because the room rings on after the
 sound stops. `RoomEcho` keeps this ringing, so its output is longer than its input.
 
+Mind the order with noise. An `Awgn` after `RoomEcho` counts the ringing as part of the wanted sound.
+The ringing is quieter, so it pulls the average power down and the noise comes out too quiet. A short
+beep in the bathroom at `snr_db: 10.0` really gets several dB more than 10 while it plays.
+
 ## RT60: how long a room rings
 
 **RT60** is the time the echo takes to fall by 60 dB, to a millionth of its power. Soft furniture
@@ -263,9 +267,11 @@ before the sound that caused it. Zeros after each block leave room for its echo.
 
 `rustfft` uses the fastest instructions each processor has, so its last digits differ between
 computers. Part 1 promised identical bits. The way out is to round the sound and the response to
-**whole numbers** first (steps of about a millionth of the peak). Sums and products of whole numbers are
+**whole numbers** first (steps of a few millionths of the peak). Sums and products of whole numbers are
 whole numbers, so the exact answer is one too. The FFT gives something like 41.998 or 42.003, and
-rounding gives 42 on every computer. The largest error measured was below a hundredth.
+rounding gives 42 on every computer. For the noise and tones we measured, the error was below a
+hundredth. The worst input we could build for the longest echo gave an error below a fifth, still
+safely under the half that would round to the wrong number.
 
 ## What this echo leaves out
 

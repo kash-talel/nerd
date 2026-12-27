@@ -23,7 +23,9 @@ const SILENCE_RUN: usize = 48;
 /// An input that is empty or all zeros has no power to compare with and comes out unchanged. To get
 /// noise alone, [`Mix`] it in.
 ///
-/// Everything that is not silent counts as signal, noise from an earlier stage included.
+/// Everything that is not silent counts as signal, noise from an earlier stage included. So does the
+/// ringing of a [`RoomEcho`](crate::RoomEcho) before this stage: the SNR while the sound itself plays
+/// is then higher than `snr_db`.
 /// `snr_db` must be a number; infinity adds no noise.
 #[derive(Clone, Debug)]
 pub struct Awgn {
