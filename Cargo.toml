@@ -20,7 +20,11 @@ nerd-fec = { path = "crates/nerd-fec", version = "0.0.0" }
 nerd-modem = { path = "crates/nerd-modem", version = "0.0.0" }
 nerd-proto = { path = "crates/nerd-proto", version = "0.0.0" }
 
-# Test-only: used from `[dev-dependencies]`. Conventions: docs/testing/README.md.
+# The channel simulator (tests and tools only). `libm` gives the same bits on every OS.
+libm = "0.2"
+
+# Test-only: used from `[dev-dependencies]`, and `rand_chacha` by nerd-channel. Conventions:
+# docs/testing/README.md.
 approx = "0.5"
 insta = "1.49"
 proptest = { version = "1.11", default-features = false, features = ["std"] }
