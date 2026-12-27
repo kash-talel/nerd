@@ -27,14 +27,21 @@
 //! For tests and development tools only. Its input is made by the test itself, never read from the
 //! air, so it does not check its settings the way the receiver checks untrusted input.
 
+mod drift;
 mod echo;
+mod response;
 mod stages;
 
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 
+pub use drift::ClockDrift;
 pub use echo::RoomEcho;
+pub use response::{Biquad, LaptopResponse};
 pub use stages::{Awgn, Clip, Gain, Mix, Offset};
+
+/// Samples per second, fixed by section 1 of the Air Book.
+const SAMPLE_RATE: f64 = 48_000.0;
 
 /// One effect of the channel.
 pub trait Stage {

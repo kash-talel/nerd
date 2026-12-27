@@ -1,11 +1,13 @@
 //! Tests of the stages. Signals are sines at the air's peak level and silences of exact zeros.
 
+use std::f64::consts::TAU;
+
 use approx::assert_abs_diff_eq;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 
 use crate::stages::active_power;
-use crate::{Awgn, Channel, Clip, Gain, Mix, Offset, Stage};
+use crate::{Awgn, Channel, Clip, Gain, Mix, Offset, SAMPLE_RATE, Stage};
 
 const SEED: u64 = 21;
 /// Ten seconds at 48 000 samples per second.
@@ -20,6 +22,25 @@ fn sine(len: usize) -> Vec<f32> {
 fn mean_square(samples: impl ExactSizeIterator<Item = f64>) -> f64 {
     let len = samples.len() as f64;
     samples.map(|x| x * x).sum::<f64>() / len
+}
+
+/// A sine that starts at zero.
+pub(crate) fn tone(freq_hz: f64, amplitude: f64, len: usize) -> Vec<f32> {
+    (0..len)
+        .map(|n| (amplitude * libm::sin(TAU * freq_hz * n as f64 / SAMPLE_RATE)) as f32)
+        .collect()
+}
+
+/// The amplitude and the phase of the part of `samples` that has this frequency. Exact for a tone
+/// with a whole number of periods.
+pub(crate) fn phasor(samples: &[f32], freq_hz: f64) -> (f64, f64) {
+    let (mut re, mut im) = (0.0, 0.0);
+    for (n, &x) in samples.iter().enumerate() {
+        let (sin, cos) = (TAU * freq_hz * n as f64 / SAMPLE_RATE).sin_cos();
+        re += f64::from(x) * sin;
+        im += f64::from(x) * cos;
+    }
+    (2.0 * re.hypot(im) / samples.len() as f64, im.atan2(re))
 }
 
 /// The SNR of `output` against the clean `input` it was made from, over the samples in `active`.

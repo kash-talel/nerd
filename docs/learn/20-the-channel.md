@@ -8,7 +8,9 @@ made and damages them the way the real world would. The code is in
 - **[Part 1](#part-1-noise-loudness-and-the-start)**: noise, loudness, clipping, an unknown start and
   other sounds.
 - **[Part 2](#part-2-echo)**: the echo of a room.
-- Parts on uneven loudness across pitches, clock drift and "helpful" audio processing arrive with their stages.
+- **[Part 3](#part-3-speakers-microphones-and-clocks)**: uneven loudness across pitches, and clocks that
+  disagree.
+- A part on "helpful" audio processing arrives with its stages.
 
 You need to know that sound is stored as a list of **samples**, 48,000 per second, each a number
 between -1 and 1 ([big picture, glossary](00-big-picture.md#glossary)).
@@ -137,8 +139,8 @@ fingerprint of the output with a fixed number on all three systems.
 ## What this model leaves out
 
 Real noise is rarely white: fans hum low, voices come and go, and a door slams all at once. A channel
-with only hiss is the friendliest one, so passing it shows little about a real room. Part 2 adds echo.
-Clock drift and noise suppression come later.
+with only hiss is the friendliest one, so passing it shows little about a real room. Part 2 adds echo and
+part 3 clock drift. Noise suppression comes later.
 
 # Part 2: echo
 
@@ -277,4 +279,142 @@ safely under the half that would round to the wrong number.
 
 - **Pitch**: real walls swallow high pitches faster than low ones. Here all fade alike.
 - **Movement**: nobody walks around and nobody turns the laptop. The response is fixed for a whole run.
-- **Loudspeakers and microphones**: they change the sound too. That is a later part.
+- **Loudspeakers and microphones**: they change the sound too. That is [part 3](#part-3-speakers-microphones-and-clocks).
+
+# Part 3: speakers, microphones and clocks
+
+## Not every pitch arrives equally loud
+
+A laptop's speaker is the size of a coin. Low notes need a lot of air to move, so below about 400 Hz
+it plays almost nothing. Many microphones, and the software behind them, drop the highest pitches,
+often above 16 kHz. In between, the speaker and its case **resonate**: like a wine glass, they answer
+some pitches more loudly than others.
+
+The gain at each pitch is called the **frequency response**. Something that changes it is a **filter**:
+
+| Filter | What it does | Stage |
+|---|---|---|
+| High-pass | lets high pitches pass, removes low ones | `Biquad::HighPass` |
+| Low-pass | lets low pitches pass, removes high ones | `Biquad::LowPass` |
+| Peaking | lifts or lowers the pitches around one frequency | `Biquad::Peaking` |
+
+`LaptopResponse` puts three of them in a row:
+
+```
+gain
+ +6 dB |                     _
+       |                    / \
+  0 dB |          _________/   \_________
+ -3 dB |        /                        \
+       |      /                            \
+       +------|-------------|-------------|-----> pitch
+            400 Hz       3000 Hz        12 kHz
+         high-pass     peaking        low-pass
+```
+
+The values are plausible choices, not measurements of one laptop. The low-pass starts at 12 kHz, lower
+than on many machines, to be on the strict side.
+
+nerd.'s audible tones lie between 1600 and 4775 Hz, away from both ends. The bump sits in the middle of
+them, so a tone near 3000 Hz arrives up to twice as large as others. A receiver that compares the
+loudness of tones must cope with that.
+
+## How a biquad works
+
+A filter needs memory. Take the average of each sample and the one before it:
+
+```
+input     1   1   1   1         slow: stays      1   1   1
+input     1  -1   1  -1         fast: vanishes   0   0   0
+```
+
+That is already a simple low-pass: slow changes survive the average and fast ones cancel. A **biquad**
+extends the idea. Each output is a weighted sum of five numbers: the current input, the last two inputs
+and the last two **outputs**.
+
+```
+y[n] = b0·x[n] + b1·x[n-1] + b2·x[n-2] - a1·y[n-1] - a2·y[n-2]
+```
+
+Using its own past outputs lets a biquad *ring* like a real resonance, with only five
+multiplications per sample. The kind of filter lies entirely in the five weights. The formulas for
+them come from Robert Bristow-Johnson's
+[Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/), which most audio software uses.
+
+Two settings shape a filter:
+
+- **`freq_hz`**: the corner of a high-pass or low-pass, or the middle of a bump.
+- **`q`** (quality): how sharp it is. For a bump, a higher `q` is narrower. For a high-pass or low-pass,
+  0.707 gives the flattest curve, with -3 dB (half the power) at the corner. More gives a peak there.
+
+A filter does not cut like a knife. Well past the corner, each doubling (or halving) of the frequency
+takes away another 12 dB. At 200 Hz, one halving below the corner of 400 Hz, a quarter of the amplitude
+still gets through `LaptopResponse`.
+
+### Checking a filter
+
+The test sends a steady tone through the filter, waits until the filter has settled, and compares the
+size of the tone before and after. It does so at 14 pitches from 50 Hz to 23 kHz and compares each gain
+with the one the design promises.
+
+## Two clocks that disagree
+
+"48,000 samples per second" is a promise made by a tiny crystal in each sound card, and no two crystals
+are the same. The difference is counted in **ppm**, parts per million: at 100 ppm, one card makes
+1,000,100 samples while the other makes 1,000,000.
+
+Say the sender's clock is 100 ppm fast. It plays everything slightly too quickly, so the receiver hears:
+
+- **a higher pitch**: 1000 Hz arrives as 1000.1 Hz. The tones are 50 Hz apart, so this is harmless.
+- **a shorter message**: over 20 seconds, the end comes 2 ms early, about 98 samples.
+
+The second effect matters more. The receiver finds the start of a message once and counts samples from
+there, so its idea of where each tone begins slides away from the truth. nerd. leaves 10 ms of silence
+after each tone and keeps messages below 21 seconds, so a slip of 2 ms stays inside the gap.
+
+`ClockDrift { ppm: 100.0 }` models the fast sender, and a negative number a slow one.
+
+## Reading between the samples
+
+To play a sound 100 ppm faster, the simulator needs its value at the moments 0, 1.0001, 2.0002, 3.0003
+and so on. This is **resampling**. But samples exist only at whole numbers, so the values between them
+must be computed.
+
+A straight line between neighbours is the obvious idea, and a poor one: it cuts the tops off fast waves.
+A smooth curve through 4 neighbours (**cubic interpolation**) is better, but its error grows quickly
+with the pitch.
+
+There is an exact answer. If a sound has no pitches above half the sample rate, its samples determine
+everything between them. Each sample stands for one wave of this shape, called a **sinc**:
+
+```
+            1 at its own sample
+            _
+           / \
+          /   \
+   _     /     \     _
+ _/ \_  /       \  _/ \_
+      \/         \/          0 at every other sample
+```
+
+Scale one sinc by each sample, add them all, and the original curve appears. The catch is that a sinc
+never ends, so the exact answer needs every sample there is. The simulator uses the 32 nearest on each
+side and fades the sinc out smoothly towards its ends. The fade is called a **window** (here a *Blackman
+window*); without it, the sudden cut would add errors of its own.
+
+The largest error, as a share of the tone's size:
+
+| Tone | Cubic, 4 samples | Windowed sinc, 64 samples |
+|--:|--:|--:|
+| 4775 Hz | 0.44% (-47 dB) | below 0.001% (-100 dB) |
+| 10,000 Hz | 6% (-24 dB) | below 0.001% (-100 dB) |
+| 20,000 Hz | useless | below 0.013% (-78 dB) |
+
+The windowed sinc is slower, but a test of the receiver should fail because of the drift, not because
+the simulator added noise of its own.
+
+## What this part leaves out
+
+- **Distortion**: a small speaker played loudly adds new pitches. `Clip` is the only stage that does.
+- **Direction**: a laptop turned away sounds duller. The response is the same for every position.
+- **A wandering clock**: crystals drift a little as they warm up. Here `ppm` is fixed for the whole run.
