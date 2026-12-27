@@ -4,7 +4,7 @@ use std::f64::consts::{PI, TAU};
 
 use approx::assert_abs_diff_eq;
 
-use super::{ClockDrift, HALF_WIDTH};
+use super::{ClockDrift, HALF_WIDTH, Interpolator};
 use crate::Channel;
 use crate::tests::{fingerprint, phasor, tone};
 
@@ -118,6 +118,15 @@ fn a_moment_next_to_a_sample_gives_that_sample() {
     let output = drift(100.0, &input);
     for turn in 1..39 {
         assert_abs_diff_eq!(output[turn * 10_000], input[turn * 10_001], epsilon = 1e-6);
+    }
+    // The loop may only meet exact hits, so ask for the nearest moments on both sides too.
+    let interpolator = Interpolator::new();
+    for whole in 1_001..1_101_u32 {
+        let position = f64::from(whole);
+        for beside in [position.next_down(), position.next_up()] {
+            let y = interpolator.value_at(&input, beside);
+            assert_abs_diff_eq!(y, input[whole as usize], epsilon = 1e-6);
+        }
     }
 }
 
