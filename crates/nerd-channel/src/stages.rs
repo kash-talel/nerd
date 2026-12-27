@@ -1,4 +1,4 @@
-//! The stages: noise, gain, clipping, start offset and mixing.
+//! The simple stages: noise, gain, clipping, start offset and mixing.
 
 use std::f64::consts::TAU;
 use std::ops::RangeInclusive;
@@ -23,7 +23,9 @@ const SILENCE_RUN: usize = 48;
 /// An input that is empty or all zeros has no power to compare with and comes out unchanged. To get
 /// noise alone, [`Mix`] it in.
 ///
-/// Everything that is not silent counts as signal, noise from an earlier stage included.
+/// Everything that is not silent counts as signal, noise from an earlier stage included. So does the
+/// ringing of a [`RoomEcho`](crate::RoomEcho) before this stage: the SNR while the sound itself plays
+/// is then higher than `snr_db`.
 /// `snr_db` must be a number; infinity adds no noise.
 #[derive(Clone, Debug)]
 pub struct Awgn {
@@ -73,7 +75,7 @@ pub(crate) fn active_power(samples: &[f32]) -> Option<f64> {
 
 /// Two independent values from the normal distribution with mean 0 and standard deviation 1
 /// (the Box-Muller transform).
-fn gaussian_pair(rng: &mut ChaCha8Rng) -> [f64; 2] {
+pub(crate) fn gaussian_pair(rng: &mut ChaCha8Rng) -> [f64; 2] {
     // The top 53 bits of a draw fill an f64 exactly: a uniform value in [0, 1).
     let mut uniform = || (rng.next_u64() >> 11) as f64 / (1_u64 << 53) as f64;
     // 1 - u is in (0, 1], so the logarithm is finite.

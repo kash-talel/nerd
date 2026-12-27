@@ -49,8 +49,8 @@ let mut rng = ChaCha8Rng::seed_from_u64(NOISE_SEED);
   not by loosening it until the test passes.
 - `sin`, `ln`, `powf` and similar may differ in the last bits between operating systems. A seed fixes
   the random input, not these results, so never snapshot raw floats or compare them bit for bit.
-- The exception is the channel simulator. `nerd-channel` computes with `libm`, so a seed gives the
-  same bits on every system, and one test holds it to a fingerprint. A test signal that has to be
+- The exception is the channel simulator. `nerd-channel` computes with `libm`, and rounds away the
+  error of its FFT, so a seed gives the same bits on every system. Two tests hold it to fingerprints. A test signal that has to be
   bit-identical is made with `libm` or without such functions too.
 - Round before a snapshot (`format!("{x:.3}")`) only if the value is nowhere near a rounding
   boundary; otherwise assert it with a tolerance instead.

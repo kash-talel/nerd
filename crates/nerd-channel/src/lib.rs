@@ -27,11 +27,13 @@
 //! For tests and development tools only. Its input is made by the test itself, never read from the
 //! air, so it does not check its settings the way the receiver checks untrusted input.
 
+mod echo;
 mod stages;
 
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 
+pub use echo::RoomEcho;
 pub use stages::{Awgn, Clip, Gain, Mix, Offset};
 
 /// One effect of the channel.
@@ -42,7 +44,8 @@ pub trait Stage {
     /// All randomness comes from `rng`. A stage keeps nothing from one call to the next, so that
     /// running a channel again gives the same result. To give that result on every operating
     /// system, a stage uses `libm` for `sin`, `ln`, `pow` and the like, not the `f32`/`f64` methods,
-    /// and draws fixed-width integers, never `usize`.
+    /// and draws fixed-width integers, never `usize`. [`RoomEcho`] also uses an FFT whose last bits
+    /// differ between systems, and rounds them away.
     fn process(&mut self, input: &[f32], rng: &mut ChaCha8Rng) -> Vec<f32>;
 }
 
