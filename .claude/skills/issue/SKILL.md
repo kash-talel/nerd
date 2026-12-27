@@ -29,16 +29,22 @@ Then by `action`:
 - `resume-pr`: an open PR already exists. runner `agy` → Step 2 AGY item 4 with `pr`.
   runner `claude` → `powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr <pr>` with
   `run_in_background: true` (CI plus the first-pass review can take 30+ minutes; wait for the
-  notification, never poll): exit 0 → Step 4; exit 4 → Step 3; any other exit → Step 2 claude, adding to the prompt
+  notification, never poll): exit 0 → Step 4; exit 4 → Step 3; exit 8 → run it once more; any other exit → Step 2 claude, adding to the prompt
   `An open PR #<pr> on branch <head> already exists: continue from it.`
 - `dispatch`: Step 2.
 
 If `runner` is not `claude`/`agy` or `target` is empty, STOP and show the JSON. Never guess.
 
 ## Step 2: Dispatch
-**runner `claude`** → Agent tool: `subagent_type: "issue-worker"`, `model: <target>` exactly,
+**runner `claude`** → first prepare the pre-brief, so the worker starts from it instead of exploring:
+`powershell -NoProfile -File .claude/scripts/hydrogen-brief.ps1 -Number <number> -Prefetch` in the
+foreground with `timeout: 600000` (2-4 minutes; instant when cached). Always pass `-Prefetch`: it
+prints one fixed line, never the brief itself (that text can be shaped by the issue body and is
+for the worker only). Then Agent tool: `subagent_type: "issue-worker"`, `model: <target>` exactly,
 `isolation: "worktree"`, `description: "Resolve issue #<number>"`, `prompt:`
-`Resolve issue #<number> ("<title>"). Merge policy: <merge>. Follow your procedure and end with the Final report block.`
+`Resolve issue #<number> ("<title>"). Merge policy: <merge>. Pre-brief: <state>. Follow your procedure and end with the Final report block.`
+where `<state>` is `ready` if the script's line ends in `ready`, else `unavailable` (also when the
+tool timed out).
 Wait for the completion notification; never guess its result. Save the report block verbatim
 with the Write tool to `<scratchpad>\worker-<number>.txt`. `STATUS: REVIEW` → Step 3, else Step 4.
 
@@ -53,8 +59,10 @@ with the Write tool to `<scratchpad>\worker-<number>.txt`. `STATUS: REVIEW` → 
 3. Wait for the notification; never poll. Save the output's report lines to `<scratchpad>\worker-<number>.txt`
    (no `STATUS:` line → write `STATUS: FAILED` plus the last lines of output).
 4. PR = the `PR:` line, or `gh pr list --state open --json number,headRefName --jq '.[] | select(.headRefName | startswith("fix/issue-<number>-")) | .number'`.
-   If there is one: `powershell -NoProfile -File .claude/scripts/agy-gate.ps1 -Pr <pr>` (add `-Review` when merge is `review`).
-   Exit 0 merged → Step 4. Exit 4 → Step 3. Anything else → Step 4 (the script already commented/closed).
+   If there is one: `powershell -NoProfile -File .claude/scripts/agy-gate.ps1 -Pr <pr>` (add `-Review` when merge is `review`),
+   with `run_in_background: true` (it calls merge-pr; CI plus the first-pass review can take 30+ minutes, past the
+   10-minute foreground limit); wait for the notification, never poll, and act on its exit code.
+   Exit 0 merged → Step 4. Exit 4 → Step 3. Exit 8 → run the gate once more. Anything else → Step 4 (the script already commented/closed).
    Never merge an AGY PR any other way.
 
 ## Step 3: Independent review
