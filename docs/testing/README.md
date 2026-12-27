@@ -98,6 +98,56 @@ contain times, paths, addresses, `HashMap` iteration order or raw floats. It mus
 real secret, only made-up or published test values. TUI snapshots render with ratatui's
 `TestBackend`, never a real terminal.
 
+## Fuzzing (`cargo-fuzz`)
+
+Everything that parses bytes from the air has a fuzz target (rule U10 of the
+[security model](../spec/security-model.md)). The targets are in `fuzz/fuzz_targets/`, a workspace of
+its own that `cargo test --workspace` does not see:
+
+| Target | Input | Checks |
+|---|---|---|
+| `rs_decode` | n, k, a received word | the result is a codeword close enough to the word, or the word is unchanged; (n − k) / 2 errors are always repaired |
+| `rs_erasures` | n, k, an erasure list, a word | the same with marks, 2·errors + marks ≤ n − k, and bad lists are rejected; damage within that limit is always repaired |
+| `circ_decode` | body length, received bytes, doubts | a body of that length or an error; doubts never cost a body; a burst of 2 bytes per C1 codeword is always repaired |
+
+The byte layout of each input is in [`fuzz/src/lib.rs`](../../fuzz/src/lib.rs).
+
+`cargo-fuzz` needs a nightly toolchain and a C++ compiler. It does not build with the Windows GNU
+toolchain: on Windows, use WSL or a Linux container. Install the versions that CI uses (the `fuzz` job
+in [`ci.yml`](../../.github/workflows/ci.yml)):
+
+```sh
+rustup toolchain install nightly-2026-12-01
+cargo install cargo-fuzz --locked --version 0.13.2
+```
+
+Then, from the root of the repository:
+
+```sh
+# Valid codewords to start from, written to fuzz/corpus/ (ignored by git).
+cargo +nightly-2026-12-01 run --manifest-path fuzz/Cargo.toml --example seed_corpus
+# One target for 60 seconds. Without -max_total_time it runs until it finds a crash.
+cargo +nightly-2026-12-01 fuzz run rs_decode -- -max_total_time=60 -timeout=10
+```
+
+CI runs every target for 60 s on each pull request and push to `main`, and keeps the corpus between
+runs. A branch can read the corpus of `main`, not that of another branch.
+
+### From a crash to a regression test
+
+A crash, a failed check or an input that takes longer than `-timeout` is written to
+`fuzz/artifacts/<target>/`. In CI, download the `fuzz-crashes` artifact of the failed run.
+
+1. Run the input again: `cargo +nightly-2026-12-01 fuzz run <target> <file>`. The panic message and
+   the stack trace say which check failed.
+2. Make it smaller: `cargo +nightly-2026-12-01 fuzz tmin <target> <file>`.
+3. Print its bytes with `od -An -v -tx1 <file>` and split them as the layout in `fuzz/src/lib.rs`
+   says. Each target also tries a second form of its input (a word cut or filled to n bytes, a cleaned
+   erasure list, a body length in range), so take the values of the call that failed.
+4. Write a test in `nerd-fec`, next to the code that failed, with those values. It must fail before
+   the fix and pass after it. `cargo test --workspace` then runs it everywhere, without nightly.
+5. Fix the decoder, not the target, unless the target's check itself is wrong.
+
 ## Shared helpers
 
 There is no `nerd-testkit` crate yet: seeding a generator takes one line, so nothing is worth sharing.

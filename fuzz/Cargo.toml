@@ -1,0 +1,42 @@
+# The fuzz targets, built with `cargo fuzz` and a nightly toolchain. A workspace of its own, so that
+# the stable build, the MSRV check and the tests of the main workspace never see it. How to run it:
+# docs/testing/README.md.
+[package]
+name = "nerd-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+nerd-fec = { path = "../crates/nerd-fec", version = "0.0.0" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[[bin]]
+name = "rs_decode"
+path = "fuzz_targets/rs_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rs_erasures"
+path = "fuzz_targets/rs_erasures.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "circ_decode"
+path = "fuzz_targets/circ_decode.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,86 @@
+//! Writes the seed corpus of every target to `fuzz/corpus/<target>/`: valid codewords, clean and with
+//! as much damage as can be repaired. The fuzzer starts from them instead of having to find a
+//! codeword by chance. Run it with `cargo run --manifest-path fuzz/Cargo.toml --example seed_corpus`.
+
+use std::error::Error;
+use std::fs;
+use std::path::Path;
+
+use nerd_fec::circ;
+use nerd_fec::rs::ReedSolomon;
+use nerd_fuzz::{Area, Marked, Word};
+
+/// The codes of the Air Book, the longest one and the shortest one.
+const CODES: [(usize, usize); 5] = [(32, 8), (28, 24), (32, 28), (255, 223), (2, 1)];
+
+fn main() -> Result<(), Box<dyn Error>> {
+    for (n, k) in CODES {
+        let sent = ReedSolomon::new(n, k)?.encode(&pattern(k))?;
+        let t = (n - k) / 2;
+        for (name, word) in [("clean", sent.clone()), ("errors", damage(&sent, 0..t))] {
+            let seed = Word { n, k, word: &word }.bytes();
+            write("rs_decode", &format!("{name}-{n}-{k}"), &seed)?;
+        }
+
+        // As many marks as the code takes; then half as many, with errors in other bytes.
+        for (name, marks, errors) in [("full", n - k, 0), ("mixed", t, (n - k - t) / 2)] {
+            let word = damage(&sent, 0..marks + errors);
+            let erasures: Vec<u8> = (0..marks as u8).collect();
+            let seed = Marked {
+                n,
+                k,
+                erasures: &erasures,
+                word: &word,
+            }
+            .bytes();
+            write("rs_erasures", &format!("{name}-{n}-{k}"), &seed)?;
+        }
+    }
+
+    for body_len in [0, 1, 24, 48, 336, circ::MAX_BODY_LEN] {
+        let sent = circ::encode(&pattern(body_len))?;
+        let trusted = vec![0; sent.len()];
+        // A burst that C1 repairs alone: 2 bytes for each codeword.
+        let burst = damage(&sent, 0..sent.len() / 16);
+        // Twice that, marked as doubtful: only the tries with doubts can repair it.
+        let long_burst = damage(&sent, 0..sent.len() / 8);
+        let mut doubt = trusted.clone();
+        doubt[..sent.len() / 8].fill(200);
+        for (name, air, doubt) in [
+            ("clean", &sent, &trusted),
+            ("burst", &burst, &trusted),
+            ("doubts", &long_burst, &doubt),
+        ] {
+            let seed = Area {
+                body_len,
+                air,
+                doubt,
+            }
+            .bytes();
+            write("circ_decode", &format!("{name}-{body_len}"), &seed)?;
+        }
+    }
+    Ok(())
+}
+
+/// Bytes that are not all the same.
+fn pattern(len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i * i / 7 + 31 * i) as u8).collect()
+}
+
+/// `word` with every byte in `range` changed.
+fn damage(word: &[u8], range: std::ops::Range<usize>) -> Vec<u8> {
+    let mut word = word.to_vec();
+    for byte in &mut word[range] {
+        *byte ^= 0xA5;
+    }
+    word
+}
+
+fn write(target: &str, name: &str, seed: &[u8]) -> std::io::Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("corpus")
+        .join(target);
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join(format!("seed-{name}")), seed)
+}

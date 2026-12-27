@@ -76,6 +76,90 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --workspace --no-deps
 
+  fuzz:
+    name: Fuzz smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # cargo-fuzz needs nightly. Pinned so that a new nightly cannot break unrelated PRs; bump both
+      # pins by hand, here and in docs/testing/README.md.
+      NIGHTLY: nightly-2026-12-01
+      CARGO_FUZZ_VERSION: 0.13.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain (pinned nightly)
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rustfmt,clippy
+          rustup default "$NIGHTLY"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: fuzz
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked --version "$CARGO_FUZZ_VERSION"
+
+      # The workspace's own checks do not reach fuzz/. `--locked` here also keeps `cargo fuzz`, which
+      # has no such flag, on the committed fuzz/Cargo.lock.
+      - name: Format and clippy
+        run: |
+          cargo fmt --manifest-path fuzz/Cargo.toml --check
+          cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+
+      - name: Restore corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-
+
+      - name: Seed corpus
+        run: cargo run --locked --manifest-path fuzz/Cargo.toml --example seed_corpus
+
+      - name: Build all targets
+        run: cargo fuzz build
+
+      # `cargo fuzz list` names every target, so a new one is run without a change here.
+      - name: Run each target for 60 s
+        run: |
+          targets=$(cargo fuzz list)
+          test -n "$targets" || { echo "::error::no fuzz targets"; exit 1; }
+          failed=0
+          for target in $targets; do
+            echo "::group::$target"
+            # A crash fails the job at the end, so that it does not hide one in a later target.
+            if cargo fuzz run "$target" -- -max_total_time=60 -timeout=10; then
+              # Keeps only the inputs that add coverage, so the cached corpus stays small.
+              cargo fuzz cmin "$target"
+            else
+              failed=1
+              echo "::error::fuzzing $target failed"
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
+      - name: Save corpus
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashes
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+
   msrv:
     name: MSRV
     runs-on: ubuntu-latest
@@ -130,3 +214,8 @@ jobs:
 
       - name: cargo deny check
         run: cargo deny --locked --workspace check
+
+      # A workspace of its own, which the check above does not see. Without the licence check: this
+      # code is never shipped, and libfuzzer-sys has a licence (NCSA) that deny.toml does not allow.
+      - name: cargo deny check (fuzz)
+        run: cargo deny --locked --manifest-path fuzz/Cargo.toml --config deny.toml check advisories bans sources
