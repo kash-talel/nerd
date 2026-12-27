@@ -7,7 +7,8 @@ made and damages them the way the real world would. The code is in
 
 - **[Part 1](#part-1-noise-loudness-and-the-start)**: noise, loudness, clipping, an unknown start and
   other sounds.
-- Parts on echo, clock drift and "helpful" audio processing arrive with their stages.
+- **[Part 2](#part-2-echo)**: the echo of a room.
+- Parts on uneven loudness across pitches, clock drift and "helpful" audio processing arrive with their stages.
 
 You need to know that sound is stored as a list of **samples**, 48,000 per second, each a number
 between -1 and 1 ([big picture, glossary](00-big-picture.md#glossary)).
@@ -136,5 +137,138 @@ fingerprint of the output with a fixed number on all three systems.
 ## What this model leaves out
 
 Real noise is rarely white: fans hum low, voices come and go, and a door slams all at once. A channel
-with only hiss is the friendliest one, so passing it shows little about a real room. Echo, clock drift
-and noise suppression are the next parts.
+with only hiss is the friendliest one, so passing it shows little about a real room. Part 2 adds echo.
+Clock drift and noise suppression come later.
+
+# Part 2: echo
+
+## Clap once
+
+Clap in an empty bathroom and record it. The recording holds more than one clap:
+
+```
+loudness
+  |#
+  |#
+  |#   #  #
+  |# . #. #:#::.:..
+  |#.:.#::#:#:::::::::.:...:. . .  .
+  +------------------------------------> time
+   |   |                |
+   |   |                the tail: thousands of reflections, too many to tell apart
+   |   early reflections: one bounce off a wall, the table, the ceiling
+   the direct sound
+```
+
+- The **direct sound** takes the straight line from the speaker to the microphone and comes first.
+- **Early reflections** bounce once or twice. A detour of 3.4 m arrives 10 ms later, because sound
+  travels about 340 m per second.
+- The **tail** is everything that bounced many times. It sounds like hiss that fades away.
+
+This recording is the room's **impulse response**. An *impulse* is the shortest possible sound: a
+single sample of 1 with zeros around it. As long as nothing moves, the impulse response describes the
+echo between that speaker and that microphone completely.
+
+## From a clap to any sound
+
+Why does one clap say everything? Because a sound is a list of samples, and each sample is a tiny clap
+of its own loudness. Every one of them starts its own copy of the echo, and the copies add up. Take
+the sound `1, 2` in a room with the response `1, 0, 0.5` (direct sound, silence, one reflection at
+half the size):
+
+```
+echo of the sample 1:    1   0   0.5
+echo of the sample 2:        2   0    1
+                         ----------------
+recorded:                1   2   0.5  1
+```
+
+This "one scaled copy per sample, all added" is called **convolution**. The recording is the sound
+convolved with the impulse response. It is longer than the sound, because the room rings on after the
+sound stops. `RoomEcho` keeps this ringing, so its output is longer than its input.
+
+## RT60: how long a room rings
+
+**RT60** is the time the echo takes to fall by 60 dB, to a millionth of its power. Soft furniture
+swallows sound at each bounce; tiles send nearly all of it back.
+
+| Preset | RT60 | Direct sound against echo | Early reflections |
+|---|--:|--:|--:|
+| `RoomEcho::dry()` | 0.15 s | +10 dB | 3 |
+| `RoomEcho::living_room()` | 0.4 s | +5 dB | 5 |
+| `RoomEcho::kitchen()` | 0.7 s | +2 dB | 7 |
+| `RoomEcho::bathroom()` | 1.2 s | 0 dB | 8 |
+
+The third column is `direct_to_reverb_db`: the energy of the direct sound against the energy of all
+the rest. At 0 dB they are equal. It falls when you move the microphone away from the speaker, since
+the direct sound gets weaker while the echo fills the whole room evenly. The values are plausible
+choices, not measurements of particular rooms.
+
+For a modem, echo means that a tone is still sounding when the next one starts. In the living room, the
+echo falls by 60 dB in 400 ms, so in a pause of 10 ms it falls by only 1.5 dB. A pause alone does not
+remove an echo; the [big picture](00-big-picture.md) shows what nerd. does besides.
+
+## Making up a room
+
+`RoomEcho` does not copy a real room. It makes up a response with the right properties:
+
+1. The first sample is the direct sound, so the echo does not delay the message.
+2. Early reflections are single samples at random moments between 1 and 30 ms.
+3. The tail is bell-curve noise (part 1), multiplied by a curve that falls by 60 dB over the RT60.
+4. All of it is scaled so that its **energy**, the sum of the squared samples, is 1. This is called
+   **normalising**. A noise-like sound then comes out about as loud as it went in, so a test of echo
+   is not a test of loudness by accident. A single steady tone can still get louder or quieter,
+   because its reflections may add up or cancel, as in a real room.
+
+Another seed gives another room with the same settings.
+
+### Checking the RT60
+
+The tail is noise, so single samples jump up and down and show no clean decay. Manfred Schroeder's
+trick is to ask, at each moment, **how much energy is still to come**. That is a sum over the rest of
+the response, computed from the end backwards. It is smooth and can only fall. In dB it is close to a
+straight line, and its slope gives the RT60. The test fits the line between 5 and 35 dB below the start
+of the tail and extends it to 60 dB, as is usual for real rooms, where the last part of the decay
+drowns in noise.
+
+## Doing it fast
+
+Convolution as written above multiplies every sample of the sound by every sample of the response. Ten
+seconds of sound in the bathroom take 480,000 × 57,600 multiplications: 28 billion.
+
+There is a shortcut. Any sound can be written as a sum of steady waves of different pitches. This list
+of waves is its **spectrum**, and the **fast Fourier transform** (FFT) computes it quickly. A room
+cannot change the pitch of a steady wave. It can only make it louder or quieter and shift it in time.
+So in the spectrum, the whole echo is **one multiplication per pitch**:
+
+```
+sound    -- FFT --> spectrum --+
+                               x --> spectrum -- inverse FFT --> sound with echo
+response -- FFT --> spectrum --+
+```
+
+Convolution in time is multiplication in frequency. For the bathroom this is hundreds of times less
+work. The FFT comes from the [`rustfft`](https://docs.rs/rustfft) crate.
+
+### Overlap-add
+
+The sound is not transformed in one piece but cut into blocks. Each block goes through the picture
+above, and its result is longer than the block, because the echo rings on into the time of the next
+blocks. Where results overlap, they are **added**.
+
+One trap: an FFT treats its input as a loop, so an echo that runs over the end comes back at the start,
+before the sound that caused it. Zeros after each block leave room for its echo.
+
+### The same bits, again
+
+`rustfft` uses the fastest instructions each processor has, so its last digits differ between
+computers. Part 1 promised identical bits. The way out is to round the sound and the response to
+**whole numbers** first (steps of about a millionth of the peak). Sums and products of whole numbers are
+whole numbers, so the exact answer is one too. The FFT gives something like 41.998 or 42.003, and
+rounding gives 42 on every computer. The largest error measured was below a hundredth.
+
+## What this echo leaves out
+
+- **Pitch**: real walls swallow high pitches faster than low ones. Here all fade alike.
+- **Movement**: nobody walks around and nobody turns the laptop. The response is fixed for a whole run.
+- **Loudspeakers and microphones**: they change the sound too. That is a later part.

@@ -1,4 +1,4 @@
-//! The stages: noise, gain, clipping, start offset and mixing.
+//! The simple stages: noise, gain, clipping, start offset and mixing.
 
 use std::f64::consts::TAU;
 use std::ops::RangeInclusive;
@@ -73,7 +73,7 @@ pub(crate) fn active_power(samples: &[f32]) -> Option<f64> {
 
 /// Two independent values from the normal distribution with mean 0 and standard deviation 1
 /// (the Box-Muller transform).
-fn gaussian_pair(rng: &mut ChaCha8Rng) -> [f64; 2] {
+pub(crate) fn gaussian_pair(rng: &mut ChaCha8Rng) -> [f64; 2] {
     // The top 53 bits of a draw fill an f64 exactly: a uniform value in [0, 1).
     let mut uniform = || (rng.next_u64() >> 11) as f64 / (1_u64 << 53) as f64;
     // 1 - u is in (0, 1], so the logarithm is finite.

@@ -238,7 +238,7 @@ fn a_stage_draws_from_its_own_stream() {
 }
 
 /// FNV-1a over the bits of every sample: any difference in any bit changes it.
-fn fingerprint(samples: &[f32]) -> u64 {
+pub(crate) fn fingerprint(samples: &[f32]) -> u64 {
     samples
         .iter()
         .flat_map(|x| x.to_bits().to_le_bytes())
