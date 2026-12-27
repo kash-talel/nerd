@@ -1,10 +1,91 @@
-//! A simulated acoustic channel (noise, echo, clipping, clock drift), so tests never play audio.
+//! A simulated acoustic channel, so tests never play audio.
+//!
+//! A [`Channel`] is a seed and a list of [`Stage`]s. Each stage takes the samples the one before it
+//! produced and returns new ones:
+//!
+//! ```
+//! use nerd_channel::{Awgn, Channel, Gain, Offset};
+//!
+//! let sound = vec![0.2_f32; 4_800];
+//! let heard = Channel::new(7)
+//!     .then(Offset {
+//!         leading_silence: 0..=480,
+//!         trailing_silence: 480..=480,
+//!     })
+//!     .then(Gain { db: -12.0 })
+//!     .then(Awgn { snr_db: 20.0 })
+//!     .run(&sound);
+//! assert!(heard.len() >= sound.len() + 480);
+//! ```
+//!
+//! The same seed, stages and input give bit-identical output on every operating system.
 //!
 //! It defines nothing on the air, so it implements no spec section. It exists to test the receiver
 //! rules of section 7 of the Air Book (`docs/spec/air-book.md`). Explained in `docs/learn`
-//! chapter 20; `docs/learn/README.md` lists it.
+//! chapter 20 (`docs/learn/20-the-channel.md`).
 //!
-//! For tests and development tools only. Nothing is implemented yet.
+//! For tests and development tools only. Its input is made by the test itself, never read from the
+//! air, so it does not check its settings the way the receiver checks untrusted input.
+
+mod stages;
+
+use rand_chacha::ChaCha8Rng;
+use rand_chacha::rand_core::SeedableRng;
+
+pub use stages::{Awgn, Clip, Gain, Mix, Offset};
+
+/// One effect of the channel.
+pub trait Stage {
+    /// Returns what comes out of this stage when `input` goes in. The output may be longer or
+    /// shorter than the input.
+    ///
+    /// All randomness comes from `rng`. A stage keeps nothing from one call to the next, so that
+    /// running a channel again gives the same result. To give that result on every operating
+    /// system, a stage uses `libm` for `sin`, `ln`, `pow` and the like, not the `f32`/`f64` methods,
+    /// and draws fixed-width integers, never `usize`.
+    fn process(&mut self, input: &[f32], rng: &mut ChaCha8Rng) -> Vec<f32>;
+}
+
+/// A seeded list of stages.
+pub struct Channel {
+    seed: u64,
+    stages: Vec<Box<dyn Stage>>,
+}
+
+impl Channel {
+    /// A channel without stages: [`run`](Self::run) returns its input.
+    #[must_use]
+    pub fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            stages: Vec::new(),
+        }
+    }
+
+    /// Adds a stage after the ones already there.
+    #[must_use]
+    pub fn then(mut self, stage: impl Stage + 'static) -> Self {
+        self.stages.push(Box::new(stage));
+        self
+    }
+
+    /// Sends `samples` through every stage in order.
+    ///
+    /// The stage at position `i` gets stream `i` of the seeded generator. So what one stage draws
+    /// does not move the random numbers of another: changing the range of an [`Offset`] leaves the
+    /// noise of a later [`Awgn`] as it was. Every call starts the streams again.
+    pub fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+        let mut signal = samples.to_vec();
+        for (stream, stage) in (0_u64..).zip(&mut self.stages) {
+            let mut rng = ChaCha8Rng::seed_from_u64(self.seed);
+            rng.set_stream(stream);
+            signal = stage.process(&signal, &mut rng);
+        }
+        signal
+    }
+}
 
 #[cfg(test)]
 mod conventions;
+#[cfg(test)]
+mod tests;
