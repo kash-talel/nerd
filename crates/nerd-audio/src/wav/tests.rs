@@ -142,6 +142,26 @@ fn write_replaces_a_file_and_a_failure_leaves_nothing_behind() {
     assert_eq!(kept.as_deref(), Some(b"kept".as_slice()));
 }
 
+// Making a link needs a privilege on Windows.
+#[cfg(unix)]
+#[test]
+fn write_goes_through_links_and_to_devices() {
+    let dir = std::env::temp_dir().join(format!("nerd-wav-link-{}", std::process::id()));
+    assert!(std::fs::create_dir_all(&dir).is_ok());
+    let (target, link) = (dir.join("target.wav"), dir.join("link.wav"));
+    assert!(write(&target, &[0.5]).is_ok());
+    assert!(std::os::unix::fs::symlink(&target, &link).is_ok());
+    let written = write(&link, &[0.25]);
+    let still_a_link = std::fs::symlink_metadata(&link).is_ok_and(|entry| entry.is_symlink());
+    let read_back = read(&target, DEFAULT_MAX_SECONDS).ok();
+
+    assert!(std::fs::remove_dir_all(&dir).is_ok());
+    assert!(written.is_ok());
+    assert!(still_a_link);
+    assert_eq!(read_back, Some(vec![0.25]));
+    assert!(write("/dev/null", &[0.5]).is_ok());
+}
+
 #[test]
 fn a_file_whose_writer_never_finished_is_refused() {
     let mut file = encode(&[0.5, 0.25]);

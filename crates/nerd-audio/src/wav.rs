@@ -159,16 +159,26 @@ pub fn read_from(mut reader: impl Read, max_seconds: u32) -> Result<Vec<f32>, Er
 /// Writes `samples` to `path` as 48 kHz mono 32-bit float, replacing a file that is there.
 ///
 /// The file is completed under a temporary name beside `path` and then renamed, so a failure leaves
-/// the old file as it was and never a partial one at `path`.
+/// the old file as it was and never a partial one at `path`. A link to a file stays a link: its
+/// target is replaced. A device such as `/dev/null` is written directly.
 pub fn write(path: impl AsRef<Path>, samples: &[f32]) -> Result<(), Error> {
     check_length(samples)?;
-    let path = path.as_ref();
-    let (file, temporary) = create_beside(path)?;
+    let mut path = path.as_ref().to_path_buf();
+    // Follows links; an error means that there is nothing to keep, or shows again below.
+    if let Ok(target) = fs::metadata(&path) {
+        if !target.is_file() && !target.is_dir() {
+            return write_to(BufWriter::new(File::create(&path)?), samples);
+        }
+        if fs::symlink_metadata(&path)?.is_symlink() {
+            path = fs::canonicalize(&path)?;
+        }
+    }
+    let (file, temporary) = create_beside(&path)?;
     let mut result = write_to(BufWriter::new(&file), samples)
         .and_then(|()| file.sync_all().map_err(Error::from));
     drop(file);
     if result.is_ok() {
-        result = fs::rename(&temporary, path).map_err(Error::from);
+        result = fs::rename(&temporary, &path).map_err(Error::from);
     }
     if result.is_err() {
         // The first error is the one to report.
