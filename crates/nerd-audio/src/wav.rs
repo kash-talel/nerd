@@ -1,6 +1,6 @@
 //! WAV files, so that the whole pipeline runs without a sound device.
 //!
-//! [`write`] writes 48 kHz mono 32-bit float, the signal of section 1 of the Air Book. [`read`]
+//! [`write()`] writes 48 kHz mono 32-bit float, the signal of section 1 of the Air Book. [`read`]
 //! takes mono or stereo, 16, 24 or 32-bit integer or 32-bit float, at 48 kHz. There is no resampling
 //! yet, so another rate is an error that names it.
 //!
@@ -153,7 +153,7 @@ pub fn write(path: impl AsRef<Path>, samples: &[f32]) -> Result<(), Error> {
     write_to(BufWriter::new(File::create(path)?), samples)
 }
 
-/// [`write`] to any seekable sink, starting at its beginning.
+/// [`write()`] to any seekable sink, starting at its beginning.
 pub fn write_to(writer: impl Write + Seek, samples: &[f32]) -> Result<(), Error> {
     check_length(samples)?;
     let spec = WavSpec {
