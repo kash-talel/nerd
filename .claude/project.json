@@ -4,7 +4,7 @@
   "compatNotes": "frames and recorded test vectors from earlier protocol versions",
   "ciSummary": "cargo fmt, clippy and tests on Windows, Linux and macOS, cargo-deny, and a fuzz smoke run",
   "ciRetryJob": "",
-  "models": { "default": "claude-sonnet-5.5", "high": "claude-opus-5.5", "docs": "gemini-4-hydrogen" },
+  "models": { "default": "claude-sonnet-5.5", "high": "claude-opus-5.5", "docs": "gemini-4-hydrogen", "review": "gemini-4-neon-high" },
   "review": {
     "labels": ["crypto", "protocol", "fec", "dsp", "memory-hygiene", "severity:critical", "severity:high", "review-required"],
     "titleWords": ["Crypto", "Protocol", "Frame", "FEC", "Handoff", "Release", "CI", "Pipeline", "Security"],

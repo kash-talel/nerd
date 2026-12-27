@@ -25,7 +25,8 @@ function Read-ProjectConfig {
     $defaults = [ordered]@{
         compatNotes = 'data files written by an earlier version'
         ciSummary   = 'the checks in .github/workflows on a clean runner'
-        models      = [pscustomobject]@{ default = 'claude-sonnet-5.5'; high = 'claude-opus-5.5'; docs = 'gemini-4-hydrogen' }
+        models      = [pscustomobject]@{ default = 'claude-sonnet-5.5'; high = 'claude-opus-5.5'; docs = 'gemini-4-hydrogen'
+            review = 'gemini-4-hydrogen-high'; brief = 'gemini-4-hydrogen-high'; digest = 'gemini-4-hydrogen-high' }
         review      = [pscustomobject]@{}
         agy         = [pscustomobject]@{ blockedPrefixes = @('.claude/', '.agents/', '.github/') }
         hydrogen    = [pscustomobject]@{ secretPatterns = @() }
@@ -44,10 +45,14 @@ function Read-ProjectConfig {
         sensitivePrefixes = @('.github/', '.claude/', 'CLAUDE.md'); highRiskLabels = @('severity:critical', 'severity:high')
         highRiskTitleWords = @('Security', 'Release', 'CI', 'Pipeline')
         highRiskPrefixes = @('.github/', '.claude/scripts/', '.claude/agents/', '.claude/skills/issue/', '.claude/settings', '.claude/project.json')
-        opusLabels = @(); spotCheckOneIn = 4
+        opusLabels = @(); spotCheckOneIn = 4; firstPassUnavailable = 'merge'
     }
     foreach ($k in $reviewDefaults.Keys) {
         if (-not ($cfg.review.PSObject.Properties.Name -contains $k)) { $cfg.review | Add-Member -NotePropertyName $k -NotePropertyValue $reviewDefaults[$k] }
+    }
+    # A typo must not silently mean "merge".
+    if (@('merge', 'review') -notcontains [string]$cfg.review.firstPassUnavailable) {
+        throw "Project: review.firstPassUnavailable must be 'merge' or 'review'"
     }
     # Junction folders (worktree.shared[].path, worktree.slot.path) never count as unsaved work.
     $ig = @($cfg.worktree.ignoreDirty) + @($cfg.worktree.shared | ForEach-Object { if ($_) { $_.path } })
