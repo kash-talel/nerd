@@ -10,7 +10,8 @@ made and damages them the way the real world would. The code is in
 - **[Part 2](#part-2-echo)**: the echo of a room.
 - **[Part 3](#part-3-speakers-microphones-and-clocks)**: uneven loudness across pitches, and clocks that
   disagree.
-- A part on "helpful" audio processing arrives with its stages.
+- **[Part 4](#part-4-helpful-software-and-sudden-noises)**: automatic gain control, noise suppression,
+  sudden noises and ready-made rooms.
 
 You need to know that sound is stored as a list of **samples**, 48,000 per second, each a number
 between -1 and 1 ([big picture, glossary](00-big-picture.md#glossary)).
@@ -140,7 +141,8 @@ fingerprint of the output with a fixed number on all three systems.
 
 Real noise is rarely white: fans hum low, voices come and go, and a door slams all at once. A channel
 with only hiss is the friendliest one, so passing it shows little about a real room. Part 2 adds echo and
-part 3 clock drift. Noise suppression comes later.
+part 3 clock drift. Part 4 adds sudden noises and the operating
+system's processing.
 
 # Part 2: echo
 
@@ -418,3 +420,117 @@ the simulator added noise of its own.
 - **Distortion**: a small speaker played loudly adds new pitches. `Clip` is the only stage that does.
 - **Direction**: a laptop turned away sounds duller. The response is the same for every position.
 - **A wandering clock**: crystals drift a little as they warm up. Here `ppm` is fixed for the whole run.
+
+# Part 4: helpful software and sudden noises
+
+## The computer between the microphone and the program
+
+A program does not get what the microphone heard. The operating system, or a driver from the maker of
+the laptop, works on the samples first. It does this for video calls, where the goal is a pleasant
+voice. A modem wants the sound as it was, and these helpers are the biggest real-world enemy of
+acoustic modems.
+
+The simulator has a simple model of the two that matter most.
+
+## Automatic gain control
+
+**Gain** is how much the signal is multiplied (part 1). **Automatic gain control** (AGC) changes it
+while you record: it turns a loud voice down and a quiet one up, so that both come out about equally
+loud.
+
+`Agc { attack_ms, release_ms, target_db }` does this:
+
+1. It measures how loud the input is right now, over about 5 ms.
+2. It works out the gain that would bring this to `target_db`, at most +30 dB.
+3. It moves the real gain **towards** that value, not all at once. Going down takes `attack_ms`, going
+   up takes `release_ms`. Each is the time to cover 63% of the way, the usual measure for something
+   that approaches its goal ever more slowly.
+
+`target_db` counts from the largest sample value, 1: -18 dB means an average amplitude of about an
+eighth of it.
+
+Now watch a message arrive after a quiet moment:
+
+```
+what arrives   ....................##########....................##########
+gain           ___---~~~~~~~~~~~~~~\__________----~~~~~~~~~~~~~~~\_________
+what is heard  ..::::;;;;;;;;;;;;;;@#########..::::;;;;;;;;;;;;;;@#########
+```
+
+In the quiet, the gain creeps up and the room's hiss grows with it. When the first tone comes, the
+gain is still high, so the tone's start is far too loud until the attack catches up. This breathing
+is called **pumping**. A receiver must not rely on a message keeping one loudness from start to end.
+
+## Noise suppression
+
+A fan, a fridge and a hissing microphone have something in common: they **stay the same**. Speech
+never does. So a noise suppressor looks for whatever has not changed for a while and turns it down.
+
+A long whistle has not changed for a while either. To a suppressor, a modem that holds one tone for
+seconds is a fan. This is why nerd.'s tones last 40 ms and hop between pitches.
+
+`NoiseSuppressor { after_ms, attenuation_db }` works like this:
+
+1. It cuts the sound into overlapping pieces of 1024 samples (21 ms).
+2. It takes the spectrum of each piece (part 2): how much power every pitch has. Doing this piece by
+   piece is called the **short-time Fourier transform** (STFT).
+3. For every pitch it remembers the **smallest** power seen in the last `after_ms`.
+4. A pitch that is now at most 9 dB above that smallest value has never been much quieter in all that
+   time. It is steady, and gets turned down by `attenuation_db`.
+5. The pieces are turned back into sound and added up.
+
+With `after_ms: 500.0` and `attenuation_db: 20.0`:
+
+| Sound | Result |
+|---|---|
+| a 2 s tone | the first half second passes, the rest is 20 dB down (a tenth of the amplitude) |
+| a 50 ms tone | passes: half a second ago there was silence |
+| tones hopping between four pitches | pass |
+| steady hiss | most of it is turned down by more than 10 dB |
+
+### What the model does not do
+
+Real suppressors are secret, differ between systems, and are often neural networks. This one only has
+the property that hurts a modem most. It switches each pitch at once, sees nothing finer than about
+47 Hz and 21 ms, and takes a tone repeated after a 10 ms pause for one that never stopped. Passing
+this test is not a promise about a real laptop. Turn such processing off where you can.
+
+## Sudden noises
+
+A keyboard click, a cup on a table and a slammed door are short and loud. `Bursts { rate_hz,
+duration_ms, level_db }` adds short blasts of hiss that start at once and fade by 20 dB:
+
+```
+  |#          |#
+  |##:        |##:                    |##:
+  +-------------------------------------------> time
+```
+
+The seed picks the moments. The signal is cut into as many equal slots as there are bursts and each
+slot gets one, so ten seconds at 2 Hz have twenty clicks, spread out. The level does not follow the
+signal: a door is just as loud when the message is quiet.
+
+A burst wipes out the tones that play at the same time, but not the others. Error correction repairs
+such holes ([part 12](12-erasures-and-interleaving.md)).
+
+## Ready-made rooms
+
+A test rarely wants to choose every number. The module `presets` has whole channels, each a function
+of the seed:
+
+```rust
+let heard = presets::office(7).run(&sound);
+```
+
+| Preset | What it stands for | Stages beyond an unknown start |
+|---|---|---|
+| `quiet_desk` | devices close together in a quiet room | short echo, hiss at 30 dB SNR |
+| `office` | furnished office, somebody typing | clock drift 20 ppm, echo, hiss at 20 dB, clicks |
+| `cafe` | loud public room | drift 40 ppm, echo, hiss at 10 dB, cups (no voices) |
+| `echoey_kitchen` | hard surfaces | long echo, hiss at 25 dB, doors and pans |
+| `laptop_to_laptop_1m` | the normal use | drift 100 ppm, laptop speaker and microphone, echo, hiss at 25 dB, clipping |
+| `hostile` | everything at once | all of the above in harsh form, AGC and noise suppression |
+
+The order of the stages is the order the sound meets them: sender's clock, speaker and microphone,
+room, noise, then the recording machine's processing. None of these presets is a measurement of a real
+place. `hostile` is there to see how the receiver fails, not to promise that it succeeds.

@@ -18,6 +18,9 @@
 //! assert!(heard.len() >= sound.len() + 480);
 //! ```
 //!
+//! [`presets`] holds ready-made channels that stand for a situation, such as two laptops a metre
+//! apart.
+//!
 //! The same seed, stages and input give bit-identical output on every operating system.
 //!
 //! It defines nothing on the air, so it implements no spec section. It exists to test the receiver
@@ -27,18 +30,25 @@
 //! For tests and development tools only. Its input is made by the test itself, never read from the
 //! air, so it does not check its settings the way the receiver checks untrusted input.
 
+mod agc;
+mod bursts;
 mod drift;
 mod echo;
+pub mod presets;
 mod response;
 mod stages;
+mod suppressor;
 
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 
+pub use agc::Agc;
+pub use bursts::Bursts;
 pub use drift::ClockDrift;
 pub use echo::RoomEcho;
 pub use response::{Biquad, LaptopResponse};
 pub use stages::{Awgn, Clip, Gain, Mix, Offset};
+pub use suppressor::NoiseSuppressor;
 
 /// Samples per second, fixed by section 1 of the Air Book.
 const SAMPLE_RATE: f64 = 48_000.0;
