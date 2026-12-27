@@ -15,7 +15,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "=0.4.13"
-nerd-fec = { path = "../crates/nerd-fec" }
+nerd-fec = { path = "../crates/nerd-fec", version = "0.0.0" }
 
 [lints.rust]
 unsafe_code = "forbid"

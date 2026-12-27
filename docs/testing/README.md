@@ -106,9 +106,9 @@ its own that `cargo test --workspace` does not see:
 
 | Target | Input | Checks |
 |---|---|---|
-| `rs_decode` | n, k, a received word | the result is a codeword close enough to the word, or the word is unchanged |
-| `rs_erasures` | n, k, an erasure list, a word | the same with marks, 2·errors + marks ≤ n − k, and bad lists are rejected |
-| `circ_decode` | body length, received bytes, doubts | a body of that length or an error; doubts never cost a body |
+| `rs_decode` | n, k, a received word | the result is a codeword close enough to the word, or the word is unchanged; (n − k) / 2 errors are always repaired |
+| `rs_erasures` | n, k, an erasure list, a word | the same with marks, 2·errors + marks ≤ n − k, and bad lists are rejected; damage within that limit is always repaired |
+| `circ_decode` | body length, received bytes, doubts | a body of that length or an error; doubts never cost a body; a burst of 2 bytes per C1 codeword is always repaired |
 
 The byte layout of each input is in [`fuzz/src/lib.rs`](../../fuzz/src/lib.rs).
 

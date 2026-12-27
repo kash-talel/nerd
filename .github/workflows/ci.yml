@@ -130,13 +130,20 @@ jobs:
         run: |
           targets=$(cargo fuzz list)
           test -n "$targets" || { echo "::error::no fuzz targets"; exit 1; }
+          failed=0
           for target in $targets; do
             echo "::group::$target"
-            cargo fuzz run "$target" -- -max_total_time=60 -timeout=10
-            # Keeps only the inputs that add coverage, so the cached corpus stays small.
-            cargo fuzz cmin "$target"
+            # A crash fails the job at the end, so that it does not hide one in a later target.
+            if cargo fuzz run "$target" -- -max_total_time=60 -timeout=10; then
+              # Keeps only the inputs that add coverage, so the cached corpus stays small.
+              cargo fuzz cmin "$target"
+            else
+              failed=1
+              echo "::error::fuzzing $target failed"
+            fi
             echo "::endgroup::"
           done
+          exit "$failed"
 
       - name: Save corpus
         if: always()
@@ -207,3 +214,8 @@ jobs:
 
       - name: cargo deny check
         run: cargo deny --locked --workspace check
+
+      # A workspace of its own, which the check above does not see. Without the licence check: this
+      # code is never shipped, and libfuzzer-sys has a licence (NCSA) that deny.toml does not allow.
+      - name: cargo deny check (fuzz)
+        run: cargo deny --locked --manifest-path fuzz/Cargo.toml --config deny.toml check advisories bans sources
