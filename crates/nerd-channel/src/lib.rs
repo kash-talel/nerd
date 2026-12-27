@@ -71,12 +71,15 @@ impl Channel {
 
     /// Sends `samples` through every stage in order.
     ///
-    /// The stage at position `i` gets stream `i` of the seeded generator. So what one stage draws
-    /// does not move the random numbers of another: changing the range of an [`Offset`] leaves the
-    /// noise of a later [`Awgn`] as it was. Every call starts the streams again.
+    /// The stage at position `i`, counted from 1, gets stream `i` of the seeded generator. Stream 0 is
+    /// what a test gets from `ChaCha8Rng::seed_from_u64`, so a payload made from the same seed shares
+    /// no random numbers with the channel.
+    ///
+    /// What one stage draws does not move the random numbers of another: changing the range of an
+    /// [`Offset`] leaves the noise of a later [`Awgn`] as it was. Every call starts the streams again.
     pub fn run(&mut self, samples: &[f32]) -> Vec<f32> {
         let mut signal = samples.to_vec();
-        for (stream, stage) in (0_u64..).zip(&mut self.stages) {
+        for (stream, stage) in (1_u64..).zip(&mut self.stages) {
             let mut rng = ChaCha8Rng::seed_from_u64(self.seed);
             rng.set_stream(stream);
             signal = stage.process(&signal, &mut rng);

@@ -66,7 +66,7 @@ fn awgn_measures_the_signal_without_its_silences() {
 
 #[test]
 fn zero_crossings_count_and_a_quiet_tail_does_not() {
-    // Every 12th sample of this sine is near zero: single quiet samples are not silence.
+    // Every 3rd sample is zero, as where a tone crosses zero: single quiet samples are not silence.
     let sound: Vec<f32> = (0..4_800).map(|n| [0.0, 0.5, -0.5][n % 3]).collect();
     let expected = 0.25 * 2.0 / 3.0;
     assert_abs_diff_eq!(
@@ -135,6 +135,10 @@ fn clip_flattens_the_peaks_only() {
     for level in [0.0, -1.0, f32::NAN] {
         assert_eq!(clipped(level), [0.0; 5]);
     }
+    let broken = Channel::new(SEED)
+        .then(Clip { level: 0.5 })
+        .run(&[f32::NAN]);
+    assert!(broken[0].is_nan());
 }
 
 #[test]
@@ -191,6 +195,19 @@ fn stages_run_in_the_order_they_were_added() {
         .run(&[0.5]);
     assert_eq!(gain_then_clip, [1.0]);
     assert_eq!(Channel::new(SEED).run(&[0.5]), [0.5]);
+}
+
+#[test]
+fn a_stage_does_not_share_random_numbers_with_a_payload_of_the_same_seed() {
+    let offset = Offset {
+        leading_silence: 0..=1_000_000,
+        trailing_silence: 0..=0,
+    };
+    let from_payload_stream = offset
+        .clone()
+        .process(&[], &mut ChaCha8Rng::seed_from_u64(SEED));
+    let from_channel = Channel::new(SEED).then(offset).run(&[]);
+    assert_ne!(from_channel.len(), from_payload_stream.len());
 }
 
 #[test]
@@ -254,7 +271,7 @@ fn the_same_seed_gives_the_same_bits_on_every_system() {
     let output = every_stage(SEED).run(&input);
     assert_eq!(
         fingerprint(&output),
-        11_789_470_844_386_330_114,
+        3_960_185_126_577_912_452,
         "length {}",
         output.len()
     );

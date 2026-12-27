@@ -68,7 +68,7 @@ pub(crate) fn active_power(samples: &[f32]) -> Option<f64> {
             count += 1;
         }
     }
-    (sum > 0.0).then(|| sum / count as f64)
+    (sum > 0.0).then_some(sum / count as f64)
 }
 
 /// Two independent values from the normal distribution with mean 0 and standard deviation 1
@@ -101,7 +101,8 @@ impl Stage for Gain {
     }
 }
 
-/// Flattens every peak above `level`, as an overloaded microphone or amplifier does.
+/// Flattens every peak above `level`, as an overloaded microphone or amplifier does. A sample that is
+/// not a number stays so, to keep a broken signal visible.
 #[derive(Clone, Debug)]
 pub struct Clip {
     /// The largest absolute value that passes. Below zero or not a number counts as zero.
@@ -110,9 +111,21 @@ pub struct Clip {
 
 impl Stage for Clip {
     fn process(&mut self, input: &[f32], _rng: &mut ChaCha8Rng) -> Vec<f32> {
-        // Not `clamp`, which panics on a negative or NaN bound. `max` turns both into 0.
-        let level = self.level.max(0.0);
-        input.iter().map(|&x| x.max(-level).min(level)).collect()
+        // Comparisons, not `clamp`, which panics on a negative or NaN bound, and not `max` and `min`,
+        // which hide a NaN sample and may give either sign of zero, depending on the processor.
+        let level = if self.level > 0.0 { self.level } else { 0.0 };
+        input
+            .iter()
+            .map(|&x| {
+                if x > level {
+                    level
+                } else if x < -level {
+                    -level
+                } else {
+                    x
+                }
+            })
+            .collect()
     }
 }
 
