@@ -122,8 +122,9 @@ fn a_moment_next_to_a_sample_gives_that_sample() {
     // The loop may only meet exact hits, so ask for the nearest moments on both sides too.
     let interpolator = Interpolator::new();
     for whole in 1_001..1_101_u32 {
-        let position = f64::from(whole);
-        for beside in [position.next_down(), position.next_up()] {
+        // Not `next_down` and `next_up`: they need Rust 1.86.
+        let bits = f64::from(whole).to_bits();
+        for beside in [bits - 1, bits + 1].map(f64::from_bits) {
             let y = interpolator.value_at(&input, beside);
             assert_abs_diff_eq!(y, input[whole as usize], epsilon = 1e-6);
         }
