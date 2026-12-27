@@ -104,7 +104,7 @@ real secret, only made-up or published test values. TUI snapshots render with ra
 
 ## Fuzzing (`cargo-fuzz`)
 
-Everything that parses bytes from the air has a fuzz target (rule U10 of the
+Everything that parses bytes from the air or a file has a fuzz target (rule U10 of the
 [security model](../spec/security-model.md)). The targets are in `fuzz/fuzz_targets/`, a workspace of
 its own that `cargo test --workspace` does not see:
 
@@ -113,8 +113,9 @@ its own that `cargo test --workspace` does not see:
 | `rs_decode` | n, k, a received word | the result is a codeword close enough to the word, or the word is unchanged; (n − k) / 2 errors are always repaired |
 | `rs_erasures` | n, k, an erasure list, a word | the same with marks, 2·errors + marks ≤ n − k, and bad lists are rejected; damage within that limit is always repaired |
 | `circ_decode` | body length, received bytes, doubts | a body of that length or an error; doubts never cost a body; a burst of 2 bytes per C1 codeword is always repaired |
+| `wav_read` | a WAV file | at most 1 s of samples or an error; accepted samples survive writing and reading again bit for bit |
 
-The byte layout of each input is in [`fuzz/src/lib.rs`](../../fuzz/src/lib.rs).
+The byte layout of each codec input is in [`fuzz/src/lib.rs`](../../fuzz/src/lib.rs).
 
 `cargo-fuzz` needs a nightly toolchain and a C++ compiler. It does not build with the Windows GNU
 toolchain: on Windows, use WSL or a Linux container. Install the versions that CI uses (the `fuzz` job

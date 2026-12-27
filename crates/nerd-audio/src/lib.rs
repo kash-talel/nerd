@@ -4,4 +4,7 @@
 //! in `docs/learn/00-big-picture.md`; testing a real speaker and microphone is `docs/learn`
 //! chapter 50.
 //!
-//! Nothing is implemented yet. Automated runs never play audio or open a microphone.
+//! [`wav`] reads and writes files; the devices are not implemented yet. Automated runs never play
+//! audio or open a microphone.
+
+pub mod wav;

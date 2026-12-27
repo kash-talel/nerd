@@ -4,8 +4,10 @@
 
 use std::error::Error;
 use std::fs;
+use std::io::Cursor;
 use std::path::Path;
 
+use nerd_audio::wav;
 use nerd_fec::circ;
 use nerd_fec::rs::ReedSolomon;
 use nerd_fuzz::{Area, Marked, Word};
@@ -60,6 +62,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             write("circ_decode", &format!("{name}-{body_len}"), &seed)?;
         }
     }
+    for len in [0, 1, 480] {
+        let samples: Vec<f32> = pattern(len).iter().map(|&b| f32::from(b) / 256.0).collect();
+        let mut file = Cursor::new(Vec::new());
+        wav::write_to(&mut file, &samples)?;
+        write("wav_read", &format!("float-{len}"), &file.into_inner())?;
+    }
+    // Stereo 16-bit, which `wav::write_to` does not make.
+    let stereo16 =
+        b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0\
+                     data\x08\0\0\0\x01\0\x02\0\xff\x7f\0\x80";
+    write("wav_read", "stereo-16", stereo16)?;
     Ok(())
 }
 
