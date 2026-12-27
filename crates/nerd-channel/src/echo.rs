@@ -4,10 +4,9 @@ use rand_chacha::ChaCha8Rng;
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 
-use crate::Stage;
 use crate::stages::{draw, gaussian_pair};
+use crate::{SAMPLE_RATE, Stage};
 
-const SAMPLE_RATE: f64 = 48_000.0;
 /// The longest RT60 that is simulated, so that a typing error cannot ask for gigabytes.
 const MAX_RT60_S: f64 = 10.0;
 /// Early reflections arrive 1 to 30 ms after the direct sound, in samples.
