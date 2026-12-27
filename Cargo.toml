@@ -19,7 +19,7 @@ nerd-modem = { path = "crates/nerd-modem", version = "0.0.0" }
 nerd-proto = { path = "crates/nerd-proto", version = "0.0.0" }
 
 # Test-only: used from `[dev-dependencies]`. Conventions: docs/testing/README.md.
-approx = "0.5"
+approx = "0.7"
 insta = "1.49"
 proptest = { version = "1.11", default-features = false, features = ["std"] }
 rand_chacha = "0.9"
