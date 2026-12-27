@@ -15,9 +15,9 @@
 
 use std::cell::Cell;
 use std::fmt;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Seek, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 
@@ -100,7 +100,16 @@ pub fn read(path: impl AsRef<Path>, max_seconds: u32) -> Result<Vec<f32>, Error>
 }
 
 /// [`read`] from any source of bytes.
-pub fn read_from(reader: impl Read, max_seconds: u32) -> Result<Vec<f32>, Error> {
+pub fn read_from(mut reader: impl Read, max_seconds: u32) -> Result<Vec<f32>, Error> {
+    // hound ignores the RIFF length. Many writers, hound's included, leave it 0 until they finish,
+    // and the data length too: such a file was cut off and would pass for an empty signal.
+    let mut start = Vec::new();
+    reader.by_ref().take(8).read_to_end(&mut start)?;
+    if start.get(4..8) == Some(&[0; 4]) {
+        return Err(Error::Malformed);
+    }
+    let reader = start.as_slice().chain(reader);
+
     let max_frames = u64::from(max_seconds) * u64::from(SAMPLE_RATE);
     // At most two channels of four bytes each.
     let max_bytes = max_frames.saturating_mul(8).saturating_add(OVERHEAD_BYTES);
@@ -148,9 +157,41 @@ pub fn read_from(reader: impl Read, max_seconds: u32) -> Result<Vec<f32>, Error>
 }
 
 /// Writes `samples` to `path` as 48 kHz mono 32-bit float, replacing a file that is there.
+///
+/// The file is completed under a temporary name beside `path` and then renamed, so a failure leaves
+/// the old file as it was and never a partial one at `path`.
 pub fn write(path: impl AsRef<Path>, samples: &[f32]) -> Result<(), Error> {
     check_length(samples)?;
-    write_to(BufWriter::new(File::create(path)?), samples)
+    let path = path.as_ref();
+    let (file, temporary) = create_beside(path)?;
+    let mut result = write_to(BufWriter::new(&file), samples)
+        .and_then(|()| file.sync_all().map_err(Error::from));
+    drop(file);
+    if result.is_ok() {
+        result = fs::rename(&temporary, path).map_err(Error::from);
+    }
+    if result.is_err() {
+        // The first error is the one to report.
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// Creates a new file with an unused name in the directory of `path`.
+fn create_beside(path: &Path) -> io::Result<(File, PathBuf)> {
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut last = io::Error::from(io::ErrorKind::AlreadyExists);
+    for attempt in 0..100 {
+        let mut temporary = name.to_os_string();
+        temporary.push(format!(".{}-{attempt}.tmp", std::process::id()));
+        let temporary = path.with_file_name(temporary);
+        match File::create_new(&temporary) {
+            Ok(file) => return Ok((file, temporary)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => last = error,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(last)
 }
 
 /// [`write()`] to any seekable sink, starting at its beginning.

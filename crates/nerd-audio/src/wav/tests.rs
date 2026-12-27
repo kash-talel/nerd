@@ -112,6 +112,49 @@ fn round_trip_through_a_file_is_bit_exact() {
 }
 
 #[test]
+fn write_replaces_a_file_and_a_failure_leaves_nothing_behind() {
+    let dir = std::env::temp_dir().join(format!("nerd-wav-dir-{}", std::process::id()));
+    assert!(std::fs::create_dir_all(&dir).is_ok());
+    let entries = || std::fs::read_dir(&dir).map(Iterator::count).ok();
+
+    let path = dir.join("a.wav");
+    assert!(write(&path, &[0.5]).is_ok());
+    // A leftover of a killed run with the same process id is stepped over.
+    let leftover = dir.join(format!("a.wav.{}-0.tmp", std::process::id()));
+    assert!(std::fs::write(&leftover, b"old").is_ok());
+    assert!(write(&path, &[0.25, 0.5]).is_ok());
+    let read_back = read(&path, DEFAULT_MAX_SECONDS).ok();
+    let after_replacing = entries();
+
+    // A directory cannot be replaced by a file, so the rename fails.
+    let taken = dir.join("taken");
+    assert!(std::fs::create_dir(&taken).is_ok());
+    assert!(std::fs::write(taken.join("inside"), b"kept").is_ok());
+    let failed = write(&taken, &[0.5]);
+    let after_failing = entries();
+    let kept = std::fs::read(taken.join("inside")).ok();
+
+    assert!(std::fs::remove_dir_all(&dir).is_ok());
+    assert_eq!(read_back, Some(vec![0.25, 0.5]));
+    assert_eq!(after_replacing, Some(2));
+    assert!(matches!(failed, Err(Error::Io(_))), "{failed:?}");
+    assert_eq!(after_failing, Some(3));
+    assert_eq!(kept.as_deref(), Some(b"kept".as_slice()));
+}
+
+#[test]
+fn a_file_whose_writer_never_finished_is_refused() {
+    let mut file = encode(&[0.5, 0.25]);
+    // The lengths that hound writes first: RIFF at 4, data just before the 8 bytes of samples.
+    let data_length = file.len() - 12;
+    file[4..8].fill(0);
+    file[data_length..data_length + 4].fill(0);
+    assert!(matches!(decode(&file), Err(Error::Malformed)));
+    // An empty signal that was finished is fine.
+    assert!(decode(&encode(&[])).is_ok_and(|samples| samples.is_empty()));
+}
+
+#[test]
 fn writes_48_khz_mono_float() {
     let file = encode(&[0.5]);
     let spec = WavReader::new(file.as_slice()).map(|wav| wav.spec());
