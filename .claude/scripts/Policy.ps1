@@ -108,14 +108,14 @@ function Get-Route($issue) {
     }
     if ($labels -contains 'route:claude') { return $sonnet + @{ reason = 'pinned by label route:claude' } }
 
-    # AGY: explicitly docs/spec prose, no domain label, not high. agy-gate.ps1 still rejects any
+    # AGY: explicitly docs or spec prose, no domain label, not high. agy-gate.ps1 still rejects any
     # non-doc path, so a misroute fails closed.
     $docsOnly = @('docs', 'documentation', 'spec-inconsistency', 'spec-review', 'enhancement', 'severity:low', 'severity:medium')
     $docsSignal = ($title -match '^\[(Docs?|Documentation|Spec)\]') -or
         ($labels -contains 'docs') -or ($labels -contains 'documentation') -or ($labels -contains 'spec-inconsistency')
     $domain = @($labels | Where-Object { $docsOnly -notcontains $_ -and $_ -ne $RequireLabel })
     if ($docsSignal -and $domain.Count -eq 0 -and -not $high) {
-        return @{ model = [string]$Project.models.docs; runner = 'agy'; target = [string]$Project.models.docsTarget; reason = 'docs/spec prose only' }
+        return @{ model = [string]$Project.models.docs; runner = 'agy'; target = [string]$Project.models.docsTarget; reason = 'docs or spec prose only' }
     }
     return $sonnet + @{ reason = 'code, UI or tests' }
 }
@@ -170,9 +170,10 @@ function Get-FirstPassUnavailable {
 
 # The paths only the owner may merge. Scripts run from the PR's own worktree, so the list on
 # origin/main is added to the local one: a PR cannot drop an entry to merge itself.
-function Get-OwnerOnlyPaths([string[]]$paths) {
+# -LocalOnly (policy-selfcheck.ps1): the local list alone, so a dropped entry shows.
+function Get-OwnerOnlyPaths([string[]]$paths, [switch]$LocalOnly) {
     $prefixes = $OwnerOnlyPrefixes
-    $main = Get-MainProjectConfig
+    $main = if (-not $LocalOnly) { Get-MainProjectConfig }
     if ($main) { $prefixes = Join-Unique $prefixes @(Add-OwnerFloor $main.review.ownerOnlyPrefixes) }
     return @($paths | Where-Object {
         $q = ([string]$_).Replace('\', '/').TrimStart('/')
