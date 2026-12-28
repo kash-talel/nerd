@@ -516,6 +516,24 @@ fn a_missing_pad_byte_or_a_cut_off_chunk_is_an_error() {
 }
 
 #[test]
+fn bytes_after_an_extensible_fmt_chunk_are_not_taken_for_a_chunk() {
+    let data = 16384_i16.to_le_bytes();
+    let good = Crafted {
+        data: &data,
+        ..MONO_16
+    }
+    .extensible(16);
+    assert_eq!(decode(&good).ok(), Some(vec![0.5]));
+    // Eight more bytes in the `fmt ` chunk that look like the header of a data chunk. Its "samples"
+    // would be the header of the real one.
+    let mut file = good;
+    file[16..20].copy_from_slice(&48_u32.to_le_bytes());
+    file.splice(60..60, *b"data\x0a\0\0\0");
+    let result = decode(&file);
+    assert!(matches!(result, Err(Error::Malformed)), "{result:?}");
+}
+
+#[test]
 fn damaged_files_are_errors() {
     let good = encode(&[0.25, -0.25]);
     for length in 0..good.len() {

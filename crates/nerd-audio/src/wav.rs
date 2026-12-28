@@ -191,8 +191,13 @@ fn read_header(source: &mut impl Read) -> Result<Vec<u8>, Error> {
                 has_fmt = true;
                 append(source, &mut header, u64::from(length))?;
                 skip(source, pad)?;
-                // Integer PCM (tag 1) of 32 bits, in the longer forms.
                 let body = &header[start + 8..];
+                // `hound` reads 40 bytes of `WAVEFORMATEXTENSIBLE` (tag 0xfffe) and would take the
+                // rest for the next chunk.
+                if length > 40 && body.starts_with(&[0xfe, 0xff]) {
+                    return Err(Error::Malformed);
+                }
+                // Integer PCM (tag 1) of 32 bits, in the longer forms.
                 if matches!(length, 18 | 40) && body.starts_with(&[1, 0]) && body[14..16] == [32, 0]
                 {
                     header[start + 4..start + 8].copy_from_slice(&16_u32.to_le_bytes());
