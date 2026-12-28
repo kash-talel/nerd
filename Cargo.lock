@@ -164,7 +164,12 @@ dependencies = [
 name = "nerd-modem"
 version = "0.0.0"
 dependencies = [
+ "approx",
+ "nerd-channel",
  "nerd-fec",
+ "proptest",
+ "rand_chacha",
+ "rustfft",
 ]
 
 [[package]]
