@@ -113,9 +113,11 @@ pub fn read_from(mut reader: impl Read, max_seconds: u32) -> Result<Vec<f32>, Er
     let max_frames = u64::from(max_seconds) * u64::from(SAMPLE_RATE);
     // At most two channels of four bytes each.
     let max_bytes = max_frames.saturating_mul(8).saturating_add(OVERHEAD_BYTES);
+    let mut reader = reader.take(max_bytes);
+    let header = read_header(&mut reader)?;
     let consumed = Cell::new(0);
     let counted = Counted {
-        inner: reader.take(max_bytes),
+        inner: header.as_slice().chain(reader),
         consumed: &consumed,
     };
     let mut wav = WavReader::new(counted).map_err(read_error)?;
@@ -154,6 +156,55 @@ pub fn read_from(mut reader: impl Read, max_seconds: u32) -> Result<Vec<f32>, Er
         }
         _ => Err(Error::Unsupported),
     }
+}
+
+/// Takes the chunks before the samples from `source`, for hound to parse in its place.
+///
+/// hound refuses 32-bit integers when their `fmt ` chunk is 18 or 40 bytes long, as some programs
+/// write it. Such a chunk is cut to the 16 bytes that hold all its fields for this format; `cbSize`
+/// and what follows it mean nothing for integers. Everything else is passed on as it is. The walk
+/// stops at the samples, at the end of the input, at [`OVERHEAD_BYTES`], or where hound would not
+/// step over a chunk by its declared length. hound then reads on from there and judges the file.
+fn read_header(source: &mut impl Read) -> io::Result<Vec<u8>> {
+    // Appends the next `count` bytes, and says whether all of them were there.
+    let mut take = |header: &mut Vec<u8>, count: u64| -> io::Result<bool> {
+        let read = source.by_ref().take(count).read_to_end(header)?;
+        Ok(read as u64 == count)
+    };
+    let mut header = Vec::new();
+    if !take(&mut header, 12)? || !header.starts_with(b"RIFF") || !header.ends_with(b"WAVE") {
+        return Ok(header);
+    }
+    loop {
+        let start = header.len();
+        if !take(&mut header, 8)? {
+            break;
+        }
+        let Some(&[a, b, c, d, e, f, g, h]) = header.get(start..) else {
+            break;
+        };
+        let (kind, length) = ([a, b, c, d], u32::from_le_bytes([e, f, g, h]));
+        let is_fmt = kind == *b"fmt ";
+        // hound reads 4 bytes of a `fact` chunk and, of a `fmt ` chunk, only these lengths whole.
+        if kind == *b"data"
+            || (kind == *b"fact" && length != 4)
+            || (is_fmt && !matches!(length, 16 | 18 | 40))
+            || header.len() as u64 + u64::from(length) > OVERHEAD_BYTES
+            || !take(&mut header, u64::from(length))?
+        {
+            break;
+        }
+        // Integer PCM (tag 1) of 32 bits, in the longer forms.
+        let body = header.get(start + 8..).unwrap_or_default();
+        if is_fmt && length != 16 && body.starts_with(&[1, 0]) && body.get(14..16) == Some(&[32, 0])
+        {
+            if let Some(field) = header.get_mut(start + 4..start + 8) {
+                field.copy_from_slice(&16_u32.to_le_bytes());
+            }
+            header.truncate(start + 8 + 16);
+        }
+    }
+    Ok(header)
 }
 
 /// Writes `samples` to `path` as 48 kHz mono 32-bit float, replacing a file that is there.
