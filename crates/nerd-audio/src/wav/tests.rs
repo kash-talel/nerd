@@ -35,6 +35,18 @@ const MONO_16: Crafted<'static> = Crafted {
 
 impl Crafted<'_> {
     fn bytes(&self) -> Vec<u8> {
+        wav(&self.fmt(), self.declared, self.data)
+    }
+
+    /// The `fmt ` chunk of `length` bytes: the 16 of [`Self::bytes`], `cb_size`, then zeros.
+    fn long(&self, length: usize, cb_size: u16) -> Vec<u8> {
+        let mut fmt = self.fmt();
+        fmt.extend(cb_size.to_le_bytes());
+        fmt.resize(length, 0);
+        wav(&fmt, self.declared, self.data)
+    }
+
+    fn fmt(&self) -> Vec<u8> {
         let align = self.width.wrapping_mul(self.channels);
         let mut fmt = Vec::new();
         fmt.extend(self.tag.to_le_bytes());
@@ -43,7 +55,7 @@ impl Crafted<'_> {
         fmt.extend(self.rate.wrapping_mul(u32::from(align)).to_le_bytes());
         fmt.extend(align.to_le_bytes());
         fmt.extend(self.bits.to_le_bytes());
-        wav(&fmt, self.declared, self.data)
+        fmt
     }
 
     /// The `WAVEFORMATEXTENSIBLE` form, with `valid` bits in each container.
@@ -248,6 +260,56 @@ fn integers_are_divided_by_their_full_scale() {
         decode(&file.bytes()).map(|s| bits(&s)).ok(),
         Some(bits(&expected))
     );
+}
+
+#[test]
+fn integers_of_32_bits_are_read_with_a_longer_fmt_chunk() {
+    let data: Vec<u8> = [i32::MIN, 1 << 30]
+        .iter()
+        .flat_map(|sample| sample.to_le_bytes())
+        .collect();
+    let file = Crafted {
+        width: 4,
+        bits: 32,
+        data: &data,
+        ..MONO_16
+    };
+    let stereo = Crafted {
+        channels: 2,
+        ..file
+    };
+    // `cbSize` means nothing for integers, so any value of it is read.
+    for (length, cb_size) in [(18, 0), (18, 22), (40, 0), (40, 22), (40, u16::MAX)] {
+        let long = file.long(length, cb_size);
+        // Another chunk before `fmt ` does not hide it.
+        let mut behind = long.clone();
+        behind.splice(12..12, *b"JUNK\x02\0\0\0ab");
+        for bytes in [long, behind] {
+            assert_eq!(
+                decode(&bytes).map(|s| bits(&s)).ok(),
+                Some(bits(&[-1.0, 0.5])),
+                "{length} {cb_size}"
+            );
+        }
+        assert_eq!(
+            decode(&stereo.long(length, cb_size)).map(|s| bits(&s)).ok(),
+            Some(bits(&[-0.25]))
+        );
+    }
+    // Cut off anywhere, such a file is still an error.
+    let good = file.long(40, 0);
+    for length in 0..good.len() {
+        let result = decode(&good[..length]);
+        assert!(
+            matches!(result, Err(Error::Malformed)),
+            "{length}: {result:?}"
+        );
+    }
+    // Other lengths stay refused.
+    for length in [20, 39, 42] {
+        let result = decode(&file.long(length, 0));
+        assert!(matches!(result, Err(Error::Malformed)), "{result:?}");
+    }
 }
 
 #[test]
@@ -520,6 +582,8 @@ proptest! {
     ) {
         let file = Crafted { tag, channels, rate: SAMPLE_RATE, width, bits, declared, data: &data };
         let _ = decode(&file.bytes());
+        let _ = decode(&file.long(18, valid));
+        let _ = decode(&file.long(40, valid));
         if width < 16 && channels < 16 {
             let _ = decode(&file.extensible(valid));
         }

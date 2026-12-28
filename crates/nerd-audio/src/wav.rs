@@ -164,6 +164,10 @@ pub fn read_from(mut reader: impl Read, max_seconds: u32) -> Result<Vec<f32>, Er
 /// `hound` skips a chunk by its declared length, but RIFF follows a chunk of odd length with a pad
 /// byte. So the chunks before the data are walked here, and `hound` gets only the RIFF header, the
 /// `fmt ` chunk and the header of the data chunk.
+///
+/// `hound` also refuses 32-bit integers when their `fmt ` chunk is 18 or 40 bytes long, as some
+/// programs write it. Such a chunk is cut to the 16 bytes that hold all its fields for this format;
+/// `cbSize` and what follows it mean nothing for integers.
 fn read_header(source: &mut impl Read) -> Result<Vec<u8>, Error> {
     let mut header = Vec::new();
     append(source, &mut header, 12)?;
@@ -187,6 +191,13 @@ fn read_header(source: &mut impl Read) -> Result<Vec<u8>, Error> {
                 has_fmt = true;
                 append(source, &mut header, u64::from(length))?;
                 skip(source, pad)?;
+                // Integer PCM (tag 1) of 32 bits, in the longer forms.
+                let body = &header[start + 8..];
+                if matches!(length, 18 | 40) && body.starts_with(&[1, 0]) && body[14..16] == [32, 0]
+                {
+                    header[start + 4..start + 8].copy_from_slice(&16_u32.to_le_bytes());
+                    header.truncate(start + 8 + 16);
+                }
             }
             _ => {
                 header.truncate(start);
