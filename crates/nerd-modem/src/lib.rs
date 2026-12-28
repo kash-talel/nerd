@@ -5,4 +5,8 @@
 //! `docs/learn/README.md` lists them.
 //!
 //! The crate does no I/O: no devices, files, clocks or threads, so it can be tested with plain
-//! sample buffers. Nothing is implemented yet.
+//! sample buffers. So far it has the numbers of the air format ([`profile`]) and the sender's tones
+//! ([`modulate`]).
+
+pub mod modulate;
+pub mod profile;

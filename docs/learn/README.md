@@ -35,7 +35,7 @@ What a room, a speaker and a microphone do to a sound: noise, echo, uneven loudn
 clocks that disagree and software that "cleans up" the recording. The simulator does the same things
 in code, so tests never need to play audio.
 
-### 30: Tones and MFSK (`30-tones-and-mfsk.md`, [#26](https://github.com/kash-talel/nerd/issues/26))
+### 30: Tones and MFSK ([`30-tones-and-mfsk.md`](30-tones-and-mfsk.md), [#26](https://github.com/kash-talel/nerd/issues/26))
 
 How bytes become sound: each group of 4 bits picks one of 16 pitches, and four such pitches play at
 once.
