@@ -437,8 +437,14 @@ fn a_missing_pad_byte_or_a_cut_off_chunk_is_an_error() {
         with_chunks(&[], &unpadded),
         // A second `fmt ` chunk.
         with_chunks(&[], fmt),
-        // A `fmt ` chunk that is too long to be kept.
-        with_chunks(&chunk(b"fmt ", &[0; 1026]), &[]),
+        // A `fmt ` chunk that is too long to be kept. It is the only one, and `hound` would call
+        // its format unsupported if it got it.
+        [
+            b"RIFF\x10\0\0\0WAVE".as_slice(),
+            &chunk(b"fmt ", &[0; 1026]),
+            &chunk(b"data", &[]),
+        ]
+        .concat(),
         // The file ends where the pad byte belongs.
         [b"RIFF\x10\0\0\0WAVE".as_slice(), &unpadded].concat(),
     ] {
