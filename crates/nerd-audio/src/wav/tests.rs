@@ -454,6 +454,85 @@ fn an_endless_chunk_before_the_data_is_not_read_to_its_end() {
     assert!(source.len() >= 2 * OVERHEAD_BYTES as usize);
 }
 
+/// A chunk as it is stored, with the pad byte that follows an odd length.
+fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut chunk = id.to_vec();
+    chunk.extend((body.len() as u32).to_le_bytes());
+    chunk.extend(body);
+    chunk.resize(chunk.len() + body.len() % 2, 0);
+    chunk
+}
+
+/// `MONO_16` with `before` ahead of its `fmt ` chunk and `between` ahead of its data.
+fn with_chunks(before: &[u8], between: &[u8]) -> Vec<u8> {
+    let data = 16384_i16.to_le_bytes();
+    let plain = Crafted {
+        data: &data,
+        ..MONO_16
+    }
+    .bytes();
+    // The RIFF header is 12 bytes and the `fmt ` chunk 24.
+    [&plain[..12], before, &plain[12..36], between, &plain[36..]].concat()
+}
+
+#[test]
+fn chunks_of_odd_length_are_skipped_with_their_pad_byte() {
+    let chunks = [
+        chunk(b"LIST", b"a"),
+        chunk(b"junk", b"abc"),
+        chunk(b"fact", b"abcde"),
+        chunk(b"LIST", b"ab"),
+    ]
+    .concat();
+    for file in [with_chunks(&chunks, &[]), with_chunks(&[], &chunks)] {
+        assert_eq!(decode(&file).ok(), Some(vec![0.5]));
+    }
+}
+
+#[test]
+fn a_missing_pad_byte_or_a_cut_off_chunk_is_an_error() {
+    let mut unpadded = chunk(b"LIST", b"abc");
+    unpadded.pop();
+    let fmt = &Crafted { ..MONO_16 }.bytes()[12..36];
+    for file in [
+        with_chunks(&unpadded, &[]),
+        with_chunks(&[], &unpadded),
+        // A second `fmt ` chunk.
+        with_chunks(&[], fmt),
+        // A `fmt ` chunk that is too long to be kept. It is the only one, and `hound` would call
+        // its format unsupported if it got it.
+        [
+            b"RIFF\x10\0\0\0WAVE".as_slice(),
+            &chunk(b"fmt ", &[0; 1026]),
+            &chunk(b"data", &[]),
+        ]
+        .concat(),
+        // The file ends where the pad byte belongs.
+        [b"RIFF\x10\0\0\0WAVE".as_slice(), &unpadded].concat(),
+    ] {
+        let result = decode(&file);
+        assert!(matches!(result, Err(Error::Malformed)), "{result:?}");
+    }
+}
+
+#[test]
+fn bytes_after_an_extensible_fmt_chunk_are_not_taken_for_a_chunk() {
+    let data = 16384_i16.to_le_bytes();
+    let good = Crafted {
+        data: &data,
+        ..MONO_16
+    }
+    .extensible(16);
+    assert_eq!(decode(&good).ok(), Some(vec![0.5]));
+    // Eight more bytes in the `fmt ` chunk that look like the header of a data chunk. Its "samples"
+    // would be the header of the real one.
+    let mut file = good;
+    file[16..20].copy_from_slice(&48_u32.to_le_bytes());
+    file.splice(60..60, *b"data\x0a\0\0\0");
+    let result = decode(&file);
+    assert!(matches!(result, Err(Error::Malformed)), "{result:?}");
+}
+
 #[test]
 fn damaged_files_are_errors() {
     let good = encode(&[0.25, -0.25]);

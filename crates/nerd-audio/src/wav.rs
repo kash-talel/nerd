@@ -30,6 +30,9 @@ pub const DEFAULT_MAX_SECONDS: u32 = 120;
 /// The bytes a file may hold besides its samples: the header and other chunks before the data.
 const OVERHEAD_BYTES: u64 = 1 << 20;
 
+/// The longest `fmt ` chunk that is kept. The formats that are read need at most 40 bytes.
+const MAX_FMT_BYTES: u32 = 1024;
+
 /// The longest signal whose sizes fit the 32-bit fields of a WAV header.
 const MAX_WRITE_SAMPLES: usize = (u32::MAX as usize - 1024) / 4;
 
@@ -108,16 +111,14 @@ pub fn read_from(mut reader: impl Read, max_seconds: u32) -> Result<Vec<f32>, Er
     if start.get(4..8) == Some(&[0; 4]) {
         return Err(Error::Malformed);
     }
-    let reader = start.as_slice().chain(reader);
-
     let max_frames = u64::from(max_seconds) * u64::from(SAMPLE_RATE);
     // At most two channels of four bytes each.
     let max_bytes = max_frames.saturating_mul(8).saturating_add(OVERHEAD_BYTES);
-    let mut reader = reader.take(max_bytes);
-    let header = read_header(&mut reader)?;
+    let mut source = start.as_slice().chain(reader).take(max_bytes);
+    let header = read_header(&mut source)?;
     let consumed = Cell::new(0);
     let counted = Counted {
-        inner: header.as_slice().chain(reader),
+        inner: header.as_slice().chain(source),
         consumed: &consumed,
     };
     let mut wav = WavReader::new(counted).map_err(read_error)?;
@@ -158,53 +159,73 @@ pub fn read_from(mut reader: impl Read, max_seconds: u32) -> Result<Vec<f32>, Er
     }
 }
 
-/// Takes the chunks before the samples from `source`, for hound to parse in its place.
+/// Reads up to the first sample and returns the header without the chunks that are not needed.
 ///
-/// hound refuses 32-bit integers when their `fmt ` chunk is 18 or 40 bytes long, as some programs
-/// write it. Such a chunk is cut to the 16 bytes that hold all its fields for this format; `cbSize`
-/// and what follows it mean nothing for integers. Everything else is passed on as it is. The walk
-/// stops at the samples, at the end of the input, at [`OVERHEAD_BYTES`], or where hound would not
-/// step over a chunk by its declared length. hound then reads on from there and judges the file.
-fn read_header(source: &mut impl Read) -> io::Result<Vec<u8>> {
-    // Appends the next `count` bytes, and says whether all of them were there.
-    let mut take = |header: &mut Vec<u8>, count: u64| -> io::Result<bool> {
-        let read = source.by_ref().take(count).read_to_end(header)?;
-        Ok(read as u64 == count)
-    };
+/// `hound` skips a chunk by its declared length, but RIFF follows a chunk of odd length with a pad
+/// byte. So the chunks before the data are walked here, and `hound` gets only the RIFF header, the
+/// `fmt ` chunk and the header of the data chunk.
+///
+/// `hound` also refuses 32-bit integers when their `fmt ` chunk is 18 or 40 bytes long, as some
+/// programs write it. Such a chunk is cut to the 16 bytes that hold all its fields for this format;
+/// `cbSize` and what follows it mean nothing for integers.
+fn read_header(source: &mut impl Read) -> Result<Vec<u8>, Error> {
     let mut header = Vec::new();
-    if !take(&mut header, 12)? || !header.starts_with(b"RIFF") || !header.ends_with(b"WAVE") {
-        return Ok(header);
+    append(source, &mut header, 12)?;
+    if !(header.starts_with(b"RIFF") && header.ends_with(b"WAVE")) {
+        return Err(Error::Malformed);
     }
+    let mut has_fmt = false;
     loop {
         let start = header.len();
-        if !take(&mut header, 8)? {
-            break;
-        }
-        let Some(&[a, b, c, d, e, f, g, h]) = header.get(start..) else {
-            break;
-        };
-        let (kind, length) = ([a, b, c, d], u32::from_le_bytes([e, f, g, h]));
-        let is_fmt = kind == *b"fmt ";
-        // hound reads 4 bytes of a `fact` chunk and, of a `fmt ` chunk, only these lengths whole.
-        if kind == *b"data"
-            || (kind == *b"fact" && length != 4)
-            || (is_fmt && !matches!(length, 16 | 18 | 40))
-            || header.len() as u64 + u64::from(length) > OVERHEAD_BYTES
-            || !take(&mut header, u64::from(length))?
-        {
-            break;
-        }
-        // Integer PCM (tag 1) of 32 bits, in the longer forms.
-        let body = header.get(start + 8..).unwrap_or_default();
-        if is_fmt && length != 16 && body.starts_with(&[1, 0]) && body.get(14..16) == Some(&[32, 0])
-        {
-            if let Some(field) = header.get_mut(start + 4..start + 8) {
-                field.copy_from_slice(&16_u32.to_le_bytes());
+        append(source, &mut header, 8)?;
+        let mut length = [0; 4];
+        length.copy_from_slice(&header[start + 4..]);
+        let length = u32::from_le_bytes(length);
+        let pad = u64::from(length % 2);
+        match &header[start..start + 4] {
+            b"data" => return Ok(header),
+            b"fmt " => {
+                if has_fmt || length > MAX_FMT_BYTES {
+                    return Err(Error::Malformed);
+                }
+                has_fmt = true;
+                append(source, &mut header, u64::from(length))?;
+                skip(source, pad)?;
+                let body = &header[start + 8..];
+                // `hound` reads 40 bytes of `WAVEFORMATEXTENSIBLE` (tag 0xfffe) and would take the
+                // rest for the next chunk.
+                if length > 40 && body.starts_with(&[0xfe, 0xff]) {
+                    return Err(Error::Malformed);
+                }
+                // Integer PCM (tag 1) of 32 bits, in the longer forms.
+                if matches!(length, 18 | 40) && body.starts_with(&[1, 0]) && body[14..16] == [32, 0]
+                {
+                    header[start + 4..start + 8].copy_from_slice(&16_u32.to_le_bytes());
+                    header.truncate(start + 8 + 16);
+                }
             }
-            header.truncate(start + 8 + 16);
+            _ => {
+                header.truncate(start);
+                skip(source, u64::from(length) + pad)?;
+            }
         }
     }
-    Ok(header)
+}
+
+/// Appends the next `count` bytes of `source` to `buffer`, which grows only as they arrive.
+fn append(source: &mut impl Read, buffer: &mut Vec<u8>, count: u64) -> Result<(), Error> {
+    if source.take(count).read_to_end(buffer)? as u64 != count {
+        return Err(Error::Malformed);
+    }
+    Ok(())
+}
+
+/// Reads and drops the next `count` bytes of `source`.
+fn skip(source: &mut impl Read, count: u64) -> Result<(), Error> {
+    if io::copy(&mut source.take(count), &mut io::sink())? != count {
+        return Err(Error::Malformed);
+    }
+    Ok(())
 }
 
 /// Writes `samples` to `path` as 48 kHz mono 32-bit float, replacing a file that is there.
