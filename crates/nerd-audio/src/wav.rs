@@ -30,6 +30,9 @@ pub const DEFAULT_MAX_SECONDS: u32 = 120;
 /// The bytes a file may hold besides its samples: the header and other chunks before the data.
 const OVERHEAD_BYTES: u64 = 1 << 20;
 
+/// The longest `fmt ` chunk that is kept. The formats that are read need at most 40 bytes.
+const MAX_FMT_BYTES: u32 = 1024;
+
 /// The longest signal whose sizes fit the 32-bit fields of a WAV header.
 const MAX_WRITE_SAMPLES: usize = (u32::MAX as usize - 1024) / 4;
 
@@ -108,14 +111,14 @@ pub fn read_from(mut reader: impl Read, max_seconds: u32) -> Result<Vec<f32>, Er
     if start.get(4..8) == Some(&[0; 4]) {
         return Err(Error::Malformed);
     }
-    let reader = start.as_slice().chain(reader);
-
     let max_frames = u64::from(max_seconds) * u64::from(SAMPLE_RATE);
     // At most two channels of four bytes each.
     let max_bytes = max_frames.saturating_mul(8).saturating_add(OVERHEAD_BYTES);
+    let mut source = start.as_slice().chain(reader).take(max_bytes);
+    let header = read_header(&mut source)?;
     let consumed = Cell::new(0);
     let counted = Counted {
-        inner: reader.take(max_bytes),
+        inner: header.as_slice().chain(source),
         consumed: &consumed,
     };
     let mut wav = WavReader::new(counted).map_err(read_error)?;
@@ -154,6 +157,59 @@ pub fn read_from(mut reader: impl Read, max_seconds: u32) -> Result<Vec<f32>, Er
         }
         _ => Err(Error::Unsupported),
     }
+}
+
+/// Reads up to the first sample and returns the header without the chunks that are not needed.
+///
+/// `hound` skips a chunk by its declared length, but RIFF follows a chunk of odd length with a pad
+/// byte. So the chunks before the data are walked here, and `hound` gets only the RIFF header, the
+/// `fmt ` chunk and the header of the data chunk.
+fn read_header(source: &mut impl Read) -> Result<Vec<u8>, Error> {
+    let mut header = Vec::new();
+    append(source, &mut header, 12)?;
+    if !(header.starts_with(b"RIFF") && header.ends_with(b"WAVE")) {
+        return Err(Error::Malformed);
+    }
+    let mut has_fmt = false;
+    loop {
+        let start = header.len();
+        append(source, &mut header, 8)?;
+        let mut length = [0; 4];
+        length.copy_from_slice(&header[start + 4..]);
+        let length = u32::from_le_bytes(length);
+        let pad = u64::from(length % 2);
+        match &header[start..start + 4] {
+            b"data" => return Ok(header),
+            b"fmt " => {
+                if has_fmt || length > MAX_FMT_BYTES {
+                    return Err(Error::Malformed);
+                }
+                has_fmt = true;
+                append(source, &mut header, u64::from(length))?;
+                skip(source, pad)?;
+            }
+            _ => {
+                header.truncate(start);
+                skip(source, u64::from(length) + pad)?;
+            }
+        }
+    }
+}
+
+/// Appends the next `count` bytes of `source` to `buffer`, which grows only as they arrive.
+fn append(source: &mut impl Read, buffer: &mut Vec<u8>, count: u64) -> Result<(), Error> {
+    if source.take(count).read_to_end(buffer)? as u64 != count {
+        return Err(Error::Malformed);
+    }
+    Ok(())
+}
+
+/// Reads and drops the next `count` bytes of `source`.
+fn skip(source: &mut impl Read, count: u64) -> Result<(), Error> {
+    if io::copy(&mut source.take(count), &mut io::sink())? != count {
+        return Err(Error::Malformed);
+    }
+    Ok(())
 }
 
 /// Writes `samples` to `path` as 48 kHz mono 32-bit float, replacing a file that is there.
