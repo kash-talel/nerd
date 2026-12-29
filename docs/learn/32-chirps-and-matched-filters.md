@@ -44,7 +44,7 @@ Where the two match, every product is positive and the sum spikes. Everywhere el
 At the right position, 9,600 products pull in the same direction. The products with noise point up and down
 at random and mostly cancel. In power, the chirp gains a factor of 9,600 over white noise, which is 39.8 dB.
 So a chirp that is 40 times weaker than the noise (-16 dB SNR), which you would hardly hear, still ends up
-24 dB above it.
+24 dB above it. (The envelope below costs 3 dB of that.)
 
 ## Doing it fast with FFTs
 
@@ -66,6 +66,10 @@ The sum itself wiggles: one step to the side, the waves of copy and recording no
 and a few steps later they do again. A speaker that shifts the waves a little can make the wrong wiggle the
 highest one. The code therefore looks at the **envelope**, the smooth curve over the wiggles. Leaving out the
 negative frequencies in step 2 gives it for free. It is the same trick as the sine *and* cosine of chapter 31.
+
+It has a price. The envelope catches the noise of both the sine and the cosine, so the noise has twice the
+power, while the peak stays as it is. That is 3 dB less: the chirp at -16 dB SNR ends up about 21 dB above the
+floor, not 24.
 
 ## Is it a chirp?
 

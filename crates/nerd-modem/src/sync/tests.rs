@@ -158,8 +158,9 @@ fn finds_the_start_in_rooms() {
     }
 }
 
-/// The chirp's energy is 9600 times its power (39.8 dB), so at -16 dB SNR the peak stands 23.8 dB above
-/// the noise on average, 5.8 dB above the threshold.
+/// The chirp's energy is 9600 times its power (39.8 dB), but the envelope doubles the power of the noise
+/// (3 dB) and not the peak. So at -16 dB SNR the peak stands about 20.8 dB above the floor, 2.8 dB above
+/// the threshold.
 #[test]
 fn finds_99_percent_at_minus_16_db() {
     let detector = Detector::new(&AUDIBLE);

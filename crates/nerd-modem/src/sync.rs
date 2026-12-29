@@ -105,7 +105,8 @@ impl Detector {
         let forward = planner.plan_fft_forward(size);
         let inverse = planner.plan_fft_inverse(size);
 
-        // With an energy of 1, the output for white noise is as strong as the noise itself.
+        // With an energy of 1, the correlation with white noise has the power of the noise itself. The
+        // envelope below has twice that.
         let energy: f64 = chirp.iter().map(|&x| f64::from(x).powi(2)).sum();
         let scale = 1.0 / energy.sqrt();
         let mut filter: Vec<_> = chirp
