@@ -38,7 +38,8 @@ let mut rng = ChaCha8Rng::seed_from_u64(NOISE_SEED);
 - Draw fixed-width integers (`u32`, `u64`, bytes), not `usize`, whose width differs between targets.
 - A seeded generator is for tests only. Keys, nonces and codes in the program come from the
   operating system alone (rule S12 of the [security model](../spec/security-model.md)), so
-  `rand_chacha` stays in `[dev-dependencies]` of any crate that handles secrets.
+  `rand_chacha` stays in `[dev-dependencies]` of any crate that handles secrets. `nerd-channel`
+  handles none and uses it as a dependency; other crates have it only as a development dependency.
 
 ## Floats
 
@@ -48,6 +49,9 @@ let mut rng = ChaCha8Rng::seed_from_u64(NOISE_SEED);
   not by loosening it until the test passes.
 - `sin`, `ln`, `powf` and similar may differ in the last bits between operating systems. A seed fixes
   the random input, not these results, so never snapshot raw floats or compare them bit for bit.
+- The exception is the channel simulator. `nerd-channel` computes with `libm`, and rounds away the
+  error of its FFT, so a seed gives the same bits on every system. Five tests hold it to fingerprints.
+  A test signal that has to be bit-identical is made with `libm` or without such functions too.
 - Round before a snapshot (`format!("{x:.3}")`) only if the value is nowhere near a rounding
   boundary; otherwise assert it with a tolerance instead.
 
@@ -97,6 +101,60 @@ Accept a snapshot only after reading it: it is the expected result from then on.
 contain times, paths, addresses, `HashMap` iteration order or raw floats. It must never contain a
 real secret, only made-up or published test values. TUI snapshots render with ratatui's
 `TestBackend`, never a real terminal.
+
+## Fuzzing (`cargo-fuzz`)
+
+Everything that parses bytes from the air or a file has a fuzz target (rule U10 of the
+[security model](../spec/security-model.md)). The targets are in `fuzz/fuzz_targets/`, a workspace of
+its own that `cargo test --workspace` does not see:
+
+| Target | Input | Checks |
+|---|---|---|
+| `rs_decode` | n, k, a received word | the result is a codeword close enough to the word, or the word is unchanged; (n − k) / 2 errors are always repaired |
+| `rs_erasures` | n, k, an erasure list, a word | the same with marks, 2·errors + marks ≤ n − k, and bad lists are rejected; damage within that limit is always repaired |
+| `circ_decode` | body length, received bytes, doubts | a body of that length or an error; doubts never cost a body; a burst of 2 bytes per C1 codeword is always repaired |
+| `frame` | 8 header bytes, received bytes | a header is accepted exactly if all its fields are valid, and never asks for more than the cap; a body of the length in the header or an error |
+| `wav_read` | a WAV file | at most 1 s of samples or an error; accepted samples survive writing and reading again bit for bit |
+| `demodulate` | where a symbol starts, samples of any value | four half bytes for each symbol, confidences within their range; an error if the samples end too early |
+| `detect` | how much silence comes first, samples of any value | a chirp that is found lies inside the recording and reaches the threshold |
+
+The byte layout of each codec input is in [`fuzz/src/lib.rs`](../../fuzz/src/lib.rs).
+
+`cargo-fuzz` needs a nightly toolchain and a C++ compiler. It does not build with the Windows GNU
+toolchain: on Windows, use WSL or a Linux container. Install the versions that CI uses (the `fuzz` job
+in [`ci.yml`](../../.github/workflows/ci.yml)):
+
+```sh
+rustup toolchain install nightly-2026-12-01
+cargo install cargo-fuzz --locked --version 0.13.2
+```
+
+Then, from the root of the repository:
+
+```sh
+# Valid codewords to start from, written to fuzz/corpus/ (ignored by git).
+cargo +nightly-2026-12-01 run --manifest-path fuzz/Cargo.toml --example seed_corpus
+# One target for 60 seconds. Without -max_total_time it runs until it finds a crash.
+cargo +nightly-2026-12-01 fuzz run rs_decode -- -max_total_time=60 -timeout=10
+```
+
+CI runs every target for 60 s on each pull request and push to `main`, and keeps the corpus between
+runs. A branch can read the corpus of `main`, not that of another branch.
+
+### From a crash to a regression test
+
+A crash, a failed check or an input that takes longer than `-timeout` is written to
+`fuzz/artifacts/<target>/`. In CI, download the `fuzz-crashes` artifact of the failed run.
+
+1. Run the input again: `cargo +nightly-2026-12-01 fuzz run <target> <file>`. The panic message and
+   the stack trace say which check failed.
+2. Make it smaller: `cargo +nightly-2026-12-01 fuzz tmin <target> <file>`.
+3. Print its bytes with `od -An -v -tx1 <file>` and split them as the layout in `fuzz/src/lib.rs`
+   says. Each target also tries a second form of its input (a word cut or filled to n bytes, a cleaned
+   erasure list, a body length in range), so take the values of the call that failed.
+4. Write a test in the decoder's crate, next to the code that failed, with those values. It must fail
+   before the fix and pass after it. `cargo test --workspace` then runs it everywhere, without nightly.
+5. Fix the decoder, not the target, unless the target's check itself is wrong.
 
 ## Shared helpers
 

@@ -5,4 +5,14 @@
 //! `docs/learn/README.md` lists them.
 //!
 //! The crate does no I/O: no devices, files, clocks or threads, so it can be tested with plain
-//! sample buffers. Nothing is implemented yet.
+//! sample buffers. So far it has the numbers of the air format ([`profile`]), the sender's tones
+//! ([`modulate`]), the receiver's measurement of them ([`demodulate`], [`goertzel`]), the chirps that
+//! mark the start and the end of a message ([`sync`]), and the header and body between them ([`frame`]).
+
+pub mod demodulate;
+pub mod frame;
+pub mod goertzel;
+pub mod input;
+pub mod modulate;
+pub mod profile;
+pub mod sync;

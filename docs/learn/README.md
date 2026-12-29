@@ -29,28 +29,28 @@ Knowing *where* a byte is bad makes it twice as cheap to repair. Sending bytes i
 turns one long noise burst into small damage in many places, which the two Reed-Solomon codes can
 repair together.
 
-### 20: The channel simulator (`20-the-channel.md`, [#21](https://github.com/kash-talel/nerd/issues/21), [#22](https://github.com/kash-talel/nerd/issues/22), [#23](https://github.com/kash-talel/nerd/issues/23), [#24](https://github.com/kash-talel/nerd/issues/24))
+### 20: The channel simulator ([`20-the-channel.md`](20-the-channel.md), [#21](https://github.com/kash-talel/nerd/issues/21), [#22](https://github.com/kash-talel/nerd/issues/22), [#23](https://github.com/kash-talel/nerd/issues/23), [#24](https://github.com/kash-talel/nerd/issues/24))
 
 What a room, a speaker and a microphone do to a sound: noise, echo, uneven loudness across pitches,
 clocks that disagree and software that "cleans up" the recording. The simulator does the same things
 in code, so tests never need to play audio.
 
-### 30: Tones and MFSK (`30-tones-and-mfsk.md`, [#26](https://github.com/kash-talel/nerd/issues/26))
+### 30: Tones and MFSK ([`30-tones-and-mfsk.md`](30-tones-and-mfsk.md), [#26](https://github.com/kash-talel/nerd/issues/26))
 
 How bytes become sound: each group of 4 bits picks one of 16 pitches, and four such pitches play at
 once.
 
-### 31: Goertzel (`31-goertzel.md`, [#27](https://github.com/kash-talel/nerd/issues/27))
+### 31: Goertzel ([`31-goertzel.md`](31-goertzel.md), [#27](https://github.com/kash-talel/nerd/issues/27))
 
 How the receiver measures how strong one particular pitch is, without computing all the others, and
 how it turns those measurements back into bytes and a level of doubt about each one.
 
-### 32: Chirps and matched filters (`32-chirps-and-matched-filters.md`, [#28](https://github.com/kash-talel/nerd/issues/28))
+### 32: Chirps and matched filters ([`32-chirps-and-matched-filters.md`](32-chirps-and-matched-filters.md), [#28](https://github.com/kash-talel/nerd/issues/28))
 
 How the receiver finds where a message starts in a noisy recording, by comparing the recording with
 a copy of a known rising sweep.
 
-### 33: Framing (`33-framing.md`, [#29](https://github.com/kash-talel/nerd/issues/29))
+### 33: Framing ([`33-framing.md`](33-framing.md), [#29](https://github.com/kash-talel/nerd/issues/29))
 
 The fixed layout of a message: lead-in, header, body and lead-out, and how to read a length that an
 attacker may have chosen.
