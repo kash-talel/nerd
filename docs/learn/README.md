@@ -45,7 +45,7 @@ once.
 How the receiver measures how strong one particular pitch is, without computing all the others, and
 how it turns those measurements back into bytes and a level of doubt about each one.
 
-### 32: Chirps and matched filters (`32-chirps-and-matched-filters.md`, [#28](https://github.com/kash-talel/nerd/issues/28))
+### 32: Chirps and matched filters ([`32-chirps-and-matched-filters.md`](32-chirps-and-matched-filters.md), [#28](https://github.com/kash-talel/nerd/issues/28))
 
 How the receiver finds where a message starts in a noisy recording, by comparing the recording with
 a copy of a known rising sweep.

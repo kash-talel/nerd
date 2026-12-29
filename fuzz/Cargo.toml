@@ -56,3 +56,10 @@ path = "fuzz_targets/demodulate.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "detect"
+path = "fuzz_targets/detect.rs"
+test = false
+doc = false
+bench = false
