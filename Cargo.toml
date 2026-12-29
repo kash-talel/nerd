@@ -1,19 +1,61 @@
-[package]
-name = "nerd"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The fuzz targets are a workspace of their own: they need a nightly toolchain (docs/testing).
+exclude = ["fuzz"]
+
+[workspace.package]
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Acoustic air-gap transceiver: small encrypted payloads over sound"
 license = "MIT"
 repository = "https://github.com/kash-talel/nerd"
 publish = false
 
-[dependencies]
+# The version next to each path keeps cargo-deny's `wildcards = "deny"` satisfied.
+[workspace.dependencies]
+nerd-audio = { path = "crates/nerd-audio", version = "0.0.0" }
+nerd-channel = { path = "crates/nerd-channel", version = "0.0.0" }
+nerd-fec = { path = "crates/nerd-fec", version = "0.0.0" }
+nerd-modem = { path = "crates/nerd-modem", version = "0.0.0" }
+nerd-proto = { path = "crates/nerd-proto", version = "0.0.0" }
 
-[lints.rust]
+# WAV files (`nerd-audio`).
+hound = "3.5"
+
+# The channel simulator (tests and tools only). `libm` gives the same bits on every OS.
+libm = "0.2"
+# The receiver's chirp search (`nerd-modem`) and the simulator's echo. Its last bits differ between
+# systems; `nerd-channel` rounds them away (`echo.rs`).
+rustfft = "6.4"
+
+# Test-only: used from `[dev-dependencies]`, and `rand_chacha` by nerd-channel. Conventions:
+# docs/testing/README.md.
+approx = "0.5"
+insta = "1.49"
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+rand_chacha = "0.9"
+reed-solomon = "0.2.1"
+
+# The modem's tests run millions of samples through its loops, which are about ten times slower without
+# optimisation. Overflow checks and debug assertions stay on.
+[profile.dev.package.nerd-modem]
+opt-level = 2
+
+# The same goes for the simulated channel in front of it and the generator of its noise.
+[profile.dev.package.nerd-channel]
+opt-level = 2
+
+[profile.dev.package.libm]
+opt-level = 2
+
+[profile.dev.package.rand_chacha]
+opt-level = 2
+
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"

@@ -6,7 +6,7 @@
 #   <!-- review-score v1 level=high|medium confirmed=.. cr=.. hy=.. own=.. cr_only=.. cr_only_mh=.. hy_only=..
 #        hy_leads=.. hy_rejected=.. hy_missed_high=.. -->              pr-reviewer comment (pr-reviewer.md Step 5)
 #   "Introduced by #<PR>" in an issue body                          a bug traced back to an earlier PR
-#   <!-- brief-score v1 result=used|partly|misleading|unavailable --> in a PR body  worker's rating
+#   <!-- brief-score v1 result=used|partly|misleading|unavailable|skipped --> in a PR body  worker's rating
 #        of its hydrogen-brief.ps1 pre-brief (display only, not part of the decision)
 #
 # Decision rule, fixed in advance (2026-11-26) so it cannot drift with the data:
@@ -52,6 +52,7 @@ foreach ($c in $comments) {
     if ($c.b -match '<!-- hydrogen-review head=\w+ result=(clean|findings) -->') { $fp[(PrOf $c.u)] = $Matches[1] }
 }
 # --- reviewer scores: last score per PR, in time order ---
+$LevelSince = [datetimeoffset]'2026-11-26T18:22:00Z'
 $scores = [ordered]@{}
 foreach ($c in $comments) {
     if ($c.b -match '<!-- review-score v1 ([^>]*?)\s*-->') {
@@ -60,7 +61,9 @@ foreach ($c in $comments) {
             $k, $v = $kv -split '=', 2
             if ($k -eq 'level') { $row.lv = ([string]$v).ToLowerInvariant() } elseif ($v -match '^\d+$') { $row[$k] = [int]$v }
         }
-        if (-not $row.ContainsKey('lv')) { $row.lv = 'legacy' }   # before level= existed: never counted as high
+        # No level=: 'legacy' only before the reviewer was told to write it (never counted as high).
+        # After that it is a mistake, shown as an unknown level, which keeps the decision at KEEP.
+        if (-not $row.ContainsKey('lv')) { $row.lv = if ([datetimeoffset]$c.t -lt $LevelSince) { 'legacy' } else { 'missing' } }
         $scores.Remove([string]$row.pr)   # re-add, so a later score moves the PR to its latest position
         $scores[[string]$row.pr] = $row
     }
@@ -100,7 +103,7 @@ if ($lastHigh.Count -lt [Math]::Min($Window, 15)) { $why += "need $([Math]::Min(
 if ($crMh -gt 0) { $why += "/code-review high found $crMh medium/high defect(s) nobody else did in its last $($lastHigh.Count) runs" }
 if ($highEsc.Count -gt 0) { $why += "$($highEsc.Count) high/critical bug(s) escaped a clean first pass" }
 if ($noFp.Count -gt 0) { $why += "the first pass posted no result on $($noFp.Count) of the last $($last.Count) reviews (failing or unavailable)" }
-if ($odd.Count -gt 0) { $why += "$($odd.Count) score(s) with an unknown level=" }
+if ($odd.Count -gt 0) { $why += "$($odd.Count) score(s) with a missing or unknown level= (PR $(@($odd | ForEach-Object { "#$($_.pr)" }) -join ', '))" }
 if ($hyMissHigh -gt 0) { $why += "the first pass missed $hyMissHigh high-severity defect(s) in the last $($last.Count) reviews" }
 $verdict = if ($why.Count -eq 0) { 'DROP' } else { "KEEP: $($why -join '; ')" }
 if ($Decision) { Write-Output $verdict; exit 0 }
@@ -131,7 +134,7 @@ $ErrorActionPreference = 'Stop'
 if ($null -eq $briefs) { Write-Output 'Pre-briefs rated by workers: unavailable (cannot list PRs)' }
 elseif ($briefs.Count -gt 0) {
     $bc = { param($r) @($briefs | Where-Object { $_ -eq $r }).Count }
-    Write-Output "Pre-briefs rated by workers: $($briefs.Count) (used $(& $bc 'used'), partly $(& $bc 'partly'), misleading $(& $bc 'misleading'), unavailable $(& $bc 'unavailable'))"
+    Write-Output "Pre-briefs rated by workers: $($briefs.Count) (used $(& $bc 'used'), partly $(& $bc 'partly'), misleading $(& $bc 'misleading'), unavailable $(& $bc 'unavailable'), skipped $(& $bc 'skipped'))"
 }
 else { Write-Output 'Pre-briefs rated by workers: none yet' }
 if ($verdict -eq 'DROP') { Write-Output 'DECISION: DROP: eligible (not high-risk) reviews may run /code-review medium; review-level.ps1 applies it, with 1-in-4 spot checks at high.' }

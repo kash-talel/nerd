@@ -12,6 +12,8 @@
 #   "verify": {
 #     "env": ".claude/scripts/issue-env.ps1",        optional, dot-sourced first (PATH, ports, ...)
 #     "steps": [ { "name": "cargo test", "cmd": "cargo test -q", "dir": "", "filter": "rust-test" } ],
+#     A step with "parallel": true starts first and runs beside the others. Only for a check that
+#     shares no files or locks with them (a type check beside cargo, never two cargo builds).
 #     "quickTest": { "cmd": "cargo test -q {filter}", "filter": "rust-test" }
 #   }
 # filter: what to print on failure. "head" (first 80 lines), "clippy", "rust-test",
@@ -33,8 +35,11 @@ if ($v.env) {
 
 function Get-ChangedPaths {
     $a = @(Invoke-Quiet { git diff --name-only origin/main...HEAD })
+    if ($LASTEXITCODE -ne 0) { $a += '<git-failed>' }   # fail closed: no docs-only skip
     $b = @(Invoke-Quiet { git diff --name-only HEAD })
+    if ($LASTEXITCODE -ne 0) { $b += '<git-failed>' }   # fail closed: no docs-only skip
     $c = @(Invoke-Quiet { git ls-files --others --exclude-standard })
+    if ($LASTEXITCODE -ne 0) { $c += '<git-failed>' }   # fail closed: no docs-only skip
     return @($a + $b + $c | Where-Object { $_ } | Select-Object -Unique)
 }
 
@@ -56,7 +61,7 @@ function Select-Excerpt([string]$filter, [string[]]$o) {
             if ($i -ge 0) { return $o[$i..($o.Count - 1)] }
             return $o | Where-Object { $_ -match '^error|FAILED|panicked' }
         }
-        '^context:(\d+):(.+)$' { $n = [int]$Matches[1]; $rx = $Matches[2]; return $o | Select-String -Pattern $rx -Context 0, $n | ForEach-Object { $_.ToString() } }
+        '^context:(\d+):(.+)$' { $n = [int]$Matches[1]; $rx = $Matches[2]; return $o | Select-String -Pattern $rx -Context 0, $n | ForEach-Object { $_.ToString() -split "`r?`n" } }
         '^regex:(.+)$' { $rx = $Matches[1]; return $o | Where-Object { $_ -match $rx } }
     }
     return @()
@@ -67,7 +72,10 @@ function Invoke-Step([string]$name, [string]$cmd, [string]$dir, [string]$filter)
     $sw = [Diagnostics.Stopwatch]::StartNew()
     Push-Location (Join-Path $root $dir)
     try { $out = @(& cmd /c "$cmd 2>&1"); $code = $LASTEXITCODE } finally { Pop-Location }
-    $secs = [int]$sw.Elapsed.TotalSeconds
+    return Write-StepResult $name ([int]$sw.Elapsed.TotalSeconds) $code $out $filter
+}
+
+function Write-StepResult([string]$name, [int]$secs, [int]$code, [string[]]$out, [string]$filter) {
     # [Console] writes, not Write-Output: the function's return value must stay a lone bool.
     if ($code -eq 0) { [Console]::WriteLine("ok   $name (${secs}s)"); return $true }
     [Console]::WriteLine("FAIL $name (${secs}s, exit $code)")
@@ -75,6 +83,22 @@ function Invoke-Step([string]$name, [string]$cmd, [string]$dir, [string]$filter)
     if ($lines.Count -eq 0) { $lines = $out | Select-Object -Last 60 }
     $lines | Select-Object -First 150 | ForEach-Object { [Console]::WriteLine("     $_") }
     return $false
+}
+
+# Starts a "parallel" step; Complete-Step waits for it. Its output is read as it comes, so nothing blocks on a full pipe.
+function Start-Step($step) {
+    $i = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', "/d /s /c `"$($step.cmd)`""
+    $i.WorkingDirectory = Join-Path $root ([string]$step.dir)
+    $i.UseShellExecute = $false
+    $i.RedirectStandardOutput = $true; $i.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($i)
+    return [pscustomobject]@{ Step = $step; Process = $p; Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync() }
+}
+function Complete-Step($run) {
+    $run.Process.WaitForExit()
+    $out = @(($run.Out.Result + "`n" + $run.Err.Result).TrimEnd() -split "`r?`n")
+    $secs = [int]($run.Process.ExitTime - $run.Process.StartTime).TotalSeconds
+    return Write-StepResult ([string]$run.Step.name) $secs $run.Process.ExitCode $out ([string]$run.Step.filter)
 }
 
 # Policy self-check (cheap, so it runs on every code run, -Test included; a docs-only run
@@ -90,8 +114,16 @@ if ($Test) {
 }
 
 $ok = $true
-foreach ($s in @($v.steps)) {
-    $ok = (Invoke-Step ([string]$s.name) ([string]$s.cmd) ([string]$s.dir) ([string]$s.filter)) -and $ok
+$beside = New-Object Collections.ArrayList
+try {
+    foreach ($s in @(@($v.steps) | Where-Object { $_.parallel -eq $true })) { [void]$beside.Add((Start-Step $s)) }
+    foreach ($s in @(@($v.steps) | Where-Object { $_.parallel -ne $true })) {
+        $ok = (Invoke-Step ([string]$s.name) ([string]$s.cmd) ([string]$s.dir) ([string]$s.filter)) -and $ok
+    }
+    foreach ($b in $beside) { $ok = (Complete-Step $b) -and $ok }
+} finally {
+    # Only when something threw above: do not leave a check running behind.
+    foreach ($b in $beside) { if (-not $b.Process.HasExited) { & cmd /c "taskkill /T /F /PID $($b.Process.Id) >nul 2>&1" } }
 }
 
 if ($ok) { Write-Output 'verify: all passed'; exit 0 }

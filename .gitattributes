@@ -1,0 +1,4 @@
+# Snapshots and vectors must be byte-identical on every OS.
+*.snap text eol=lf
+vectors/manifest.toml text eol=lf
+*.wav binary

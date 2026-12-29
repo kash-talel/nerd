@@ -1,0 +1,18 @@
+[package]
+name = "nerd-audio"
+description = "Audio device and WAV file I/O for nerd."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hound = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

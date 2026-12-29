@@ -5,3 +5,6 @@
 .claude/build-slots/
 .claude/scheduled_tasks.lock
 .env*
+# Unreviewed insta snapshots
+*.snap.new
+*.pending-snap

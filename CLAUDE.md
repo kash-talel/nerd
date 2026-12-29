@@ -1,19 +1,23 @@
 # nerd. — instructions for Claude
 
-nerd. sends small encrypted payloads (passwords, TOTP codes, keys, signed commands) between
-air-gapped machines over sound: speaker → air → microphone. Rust 2024, CLI + ratatui TUI.
+nerd. is an acoustic modem that hands small secrets (passwords, TOTP secrets, keys, notes) between
+a user's own offline machines over sound: speaker → air → microphone. It uses MFSK, hand-written
+Reed-Solomon, Noise KK for transfers and SPAKE2 for pairing. Rust 2024, a Cargo workspace with one
+crate per layer under `crates/` (the conversion is #12), CLI + ratatui TUI.
 Disc 02 of the portfolio after `shush` (Disc 01).
 
 ## Rules
-- **Spec first.** `docs/spec/protocol.md` defines the frame format, crypto, FEC and sync.
-  Code follows the spec. A format or crypto change is a spec change in the same PR.
+- **Spec first.** `docs/spec/air-book.md` defines everything on the air, `docs/spec/protocol.md` the
+  body bytes and all cryptography, `docs/spec/security-model.md` the rules for untrusted input
+  (U1-U10) and secrets (S1-S12). Code follows the specs. A format or crypto change is a spec change
+  in the same PR.
 - **Everything from the microphone is untrusted input.** No panics (`unwrap`, `expect` and
   `panic!` are denied by lints), bounded allocations, lengths checked before use.
 - **No unsafe code** (`unsafe_code = "forbid"`).
 - **Never play audio or open the microphone in an automated run.** Tests use the simulated
   channel and the recorded vectors; over-the-air tests are manual.
-- **Covert mode is for side-channel research and defence.** Pair it with detection in
-  `nerd scan`; do not add features whose only use is hiding exfiltration from the owner of a machine.
+- **The near-ultrasonic profile is experimental and post-v1.** Do not add features whose only use is
+  hiding a transfer from the owner of a machine.
 
 ## Workflow
 This repo uses the `claude-setup` kit (`.claude/kit.lock` records the version). Kit files in
