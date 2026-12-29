@@ -29,7 +29,9 @@ jobs:
         include:
           - { label: Windows, os: windows-latest, lint: true }
           - { label: Linux, os: ubuntu-latest, lint: false }
-          - { label: macOS, os: macos-latest, lint: false }
+          # Intel, because jobs on the arm64 pool (macos-latest) are often never given a runner (#109).
+          # GitHub ends Intel macOS runners in fall 2027.
+          - { label: macOS, os: macos-15-intel, lint: false }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
