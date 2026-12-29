@@ -50,7 +50,7 @@ how it turns those measurements back into bytes and a level of doubt about each 
 How the receiver finds where a message starts in a noisy recording, by comparing the recording with
 a copy of a known rising sweep.
 
-### 33: Framing (`33-framing.md`, [#29](https://github.com/kash-talel/nerd/issues/29))
+### 33: Framing ([`33-framing.md`](33-framing.md), [#29](https://github.com/kash-talel/nerd/issues/29))
 
 The fixed layout of a message: lead-in, header, body and lead-out, and how to read a length that an
 attacker may have chosen.

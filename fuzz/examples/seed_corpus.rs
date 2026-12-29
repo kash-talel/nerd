@@ -8,9 +8,9 @@ use std::io::Cursor;
 use std::path::Path;
 
 use nerd_audio::wav;
-use nerd_fec::circ;
 use nerd_fec::rs::ReedSolomon;
-use nerd_fuzz::{Area, Marked, Recording, Word};
+use nerd_fec::{circ, header};
+use nerd_fuzz::{Area, Frame, Marked, Recording, Word};
 use nerd_modem::modulate::{render, symbols_from_bytes};
 use nerd_modem::profile::Profile;
 use nerd_modem::sync::lead_in;
@@ -65,6 +65,21 @@ fn main() -> Result<(), Box<dyn Error>> {
             write("circ_decode", &format!("{name}-{body_len}"), &seed)?;
         }
     }
+
+    for (kind, body_len) in [(0x01, 48), (0x02, 560), (0x11, 33), (0x12, 82), (0x13, 0)] {
+        let [high, low] = (body_len as u16).to_be_bytes();
+        let data = [0x6E, 0x64, 1, 1, kind, 0, high, low];
+        let area = circ::encode(&pattern(body_len))?;
+        let seed = Frame { data, area: &area }.bytes();
+        write("frame", &format!("kind-{kind:02x}"), &seed)?;
+        // As the target reads the area as a header, too.
+        let area = damage(&header::encode(data), 0..12);
+        let seed = Frame { data, area: &area }.bytes();
+        write("frame", &format!("header-{kind:02x}"), &seed)?;
+    }
+    let data = [0x6E, 0x64, 1, 1, 2, 0, 0xFF, 0xFF];
+    write("frame", "over-the-cap", &Frame { data, area: &[] }.bytes())?;
+
     for len in [0, 1, 480] {
         let samples: Vec<f32> = pattern(len).iter().map(|&b| f32::from(b) / 256.0).collect();
         let mut file = Cursor::new(Vec::new());
