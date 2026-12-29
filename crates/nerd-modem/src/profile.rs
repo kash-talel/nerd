@@ -1,6 +1,9 @@
-//! The numbers that define how a message sounds (Air Book, sections 1 to 3 and 6).
+//! The numbers that define how a message sounds, and how long it may be (Air Book, sections 1 to 4
+//! and 6).
 
 use std::array;
+
+use nerd_fec::circ;
 
 /// How many tones sound at once, each in its own part of the spectrum.
 pub const SUB_BANDS: usize = 4;
@@ -22,6 +25,10 @@ pub struct Chirp {
 /// tools can measure what a changed value does; such a sound is not an Air Book message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
+    /// The number of the profile in the header.
+    pub id: u8,
+    /// The longest body of a message in bytes. More than [`circ::MAX_BODY_LEN`] has no effect.
+    pub max_body_len: usize,
     /// Samples per second.
     pub sample_rate: u32,
     /// The length of the tones of a symbol in samples, ramps included.
@@ -49,6 +56,8 @@ pub struct Profile {
 impl Profile {
     /// The profile `audible`.
     pub const AUDIBLE: Self = Self {
+        id: 0x01,
+        max_body_len: circ::MAX_BODY_LEN,
         sample_rate: 48_000,
         tone_len: 1_920,
         guard_len: 480,

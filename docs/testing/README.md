@@ -113,6 +113,7 @@ its own that `cargo test --workspace` does not see:
 | `rs_decode` | n, k, a received word | the result is a codeword close enough to the word, or the word is unchanged; (n − k) / 2 errors are always repaired |
 | `rs_erasures` | n, k, an erasure list, a word | the same with marks, 2·errors + marks ≤ n − k, and bad lists are rejected; damage within that limit is always repaired |
 | `circ_decode` | body length, received bytes, doubts | a body of that length or an error; doubts never cost a body; a burst of 2 bytes per C1 codeword is always repaired |
+| `frame` | 8 header bytes, received bytes | a header is accepted exactly if all its fields are valid, and never asks for more than the cap; a body of the length in the header or an error |
 | `wav_read` | a WAV file | at most 1 s of samples or an error; accepted samples survive writing and reading again bit for bit |
 | `demodulate` | where a symbol starts, samples of any value | four half bytes for each symbol, confidences within their range; an error if the samples end too early |
 | `detect` | how much silence comes first, samples of any value | a chirp that is found lies inside the recording and reaches the threshold |
@@ -151,8 +152,8 @@ A crash, a failed check or an input that takes longer than `-timeout` is written
 3. Print its bytes with `od -An -v -tx1 <file>` and split them as the layout in `fuzz/src/lib.rs`
    says. Each target also tries a second form of its input (a word cut or filled to n bytes, a cleaned
    erasure list, a body length in range), so take the values of the call that failed.
-4. Write a test in `nerd-fec`, next to the code that failed, with those values. It must fail before
-   the fix and pass after it. `cargo test --workspace` then runs it everywhere, without nightly.
+4. Write a test in the decoder's crate, next to the code that failed, with those values. It must fail
+   before the fix and pass after it. `cargo test --workspace` then runs it everywhere, without nightly.
 5. Fix the decoder, not the target, unless the target's check itself is wrong.
 
 ## Shared helpers

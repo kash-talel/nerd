@@ -3,6 +3,8 @@
 //!
 //! The layouts are plain bytes, so that a crash file can be copied into a test by hand.
 
+use nerd_modem::demodulate::SoftSymbol;
+
 /// The input of `rs_decode`: `n`, `k`, then the received word.
 pub struct Word<'a> {
     pub n: usize,
@@ -80,6 +82,37 @@ impl<'a> Area<'a> {
         let len = (self.body_len as u16).to_le_bytes();
         [&len, self.air, self.doubt].concat()
     }
+}
+
+/// The input of `frame`: the 8 data bytes of a header, then the received bytes of the program area. The
+/// target also reads those as a header.
+pub struct Frame<'a> {
+    pub data: [u8; 8],
+    pub area: &'a [u8],
+}
+
+impl<'a> Frame<'a> {
+    pub fn parse(input: &'a [u8]) -> Option<Self> {
+        let (data, area) = input.split_first_chunk()?;
+        Some(Self { data: *data, area })
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        [&self.data, self.area].concat()
+    }
+}
+
+/// The symbols that carry `bytes`, two each. An odd byte at the end is left out.
+pub fn heard(bytes: &[u8]) -> Vec<SoftSymbol> {
+    bytes
+        .as_chunks()
+        .0
+        .iter()
+        .map(|&[first, second]| SoftSymbol {
+            nibbles: [first >> 4, first & 0x0F, second >> 4, second & 0x0F],
+            confidence: [10.0; 4],
+        })
+        .collect()
 }
 
 /// The input of `demodulate` and `detect`: a position (two bytes, low first), then the bits of `f32`
