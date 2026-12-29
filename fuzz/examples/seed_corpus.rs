@@ -10,7 +10,9 @@ use std::path::Path;
 use nerd_audio::wav;
 use nerd_fec::circ;
 use nerd_fec::rs::ReedSolomon;
-use nerd_fuzz::{Area, Marked, Word};
+use nerd_fuzz::{Area, Marked, Recording, Word};
+use nerd_modem::modulate::{render, symbols_from_bytes};
+use nerd_modem::profile::Profile;
 
 /// The codes of the Air Book, the longest one and the shortest one.
 const CODES: [(usize, usize); 5] = [(32, 8), (28, 24), (32, 28), (255, 223), (2, 1)];
@@ -73,6 +75,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0\
                      data\x08\0\0\0\x01\0\x02\0\xff\x7f\0\x80";
     write("wav_read", "stereo-16", stereo16)?;
+
+    // Every tone of the even grid repeats after 960 samples. The first ones are a ramp, so skip them.
+    let tones = render(&symbols_from_bytes(&[0x6E, 0x64]), &Profile::AUDIBLE);
+    let not_clean = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, -1.5];
+    for (name, start, samples) in [
+        ("tones", 2_400, &tones[480..1_440]),
+        ("too-late", 2_881, &tones[480..1_440]),
+        ("not-clean", 2_400, &not_clean),
+        ("silence", 2_880, &[0.0]),
+        ("empty", 0, &[]),
+    ] {
+        let samples = samples.to_vec();
+        write("demodulate", name, &Recording { start, samples }.bytes())?;
+    }
     Ok(())
 }
 

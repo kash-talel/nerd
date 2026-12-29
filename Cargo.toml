@@ -36,6 +36,11 @@ proptest = { version = "1.11", default-features = false, features = ["std"] }
 rand_chacha = "0.9"
 reed-solomon = "0.2.1"
 
+# The modem's tests run millions of samples through its loops, which are about ten times slower without
+# optimisation. Overflow checks and debug assertions stay on.
+[profile.dev.package.nerd-modem]
+opt-level = 2
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

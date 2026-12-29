@@ -93,7 +93,7 @@ pub fn render(symbols: &[Symbol], profile: &Profile) -> Vec<f32> {
 
 /// The volume of sample `n` of a sound of `len` samples that fades in and out over `ramp_len` samples
 /// each, from 0 to 1. `n` must be less than `len`.
-fn ramp_gain(n: usize, len: usize, ramp_len: usize) -> f64 {
+pub(crate) fn ramp_gain(n: usize, len: usize, ramp_len: usize) -> f64 {
     let from_edge = n.min(len - 1 - n);
     if from_edge < ramp_len {
         0.5 * (1.0 - (PI * (from_edge as f64 + 0.5) / ramp_len as f64).cos())

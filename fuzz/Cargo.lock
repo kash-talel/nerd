@@ -93,6 +93,14 @@ dependencies = [
  "libfuzzer-sys",
  "nerd-audio",
  "nerd-fec",
+ "nerd-modem",
+]
+
+[[package]]
+name = "nerd-modem"
+version = "0.0.0"
+dependencies = [
+ "nerd-fec",
 ]
 
 [[package]]

@@ -81,3 +81,34 @@ impl<'a> Area<'a> {
         [&len, self.air, self.doubt].concat()
     }
 }
+
+/// The input of `demodulate`: where the second symbol starts (two bytes, low first), then the bits of
+/// `f32` samples (four bytes each, low first), which the target repeats until they fill a recording.
+pub struct Recording {
+    pub start: usize,
+    pub samples: Vec<f32>,
+}
+
+impl Recording {
+    pub fn parse(input: &[u8]) -> Option<Self> {
+        let [low, high, rest @ ..] = input else {
+            return None;
+        };
+        let samples = rest
+            .as_chunks()
+            .0
+            .iter()
+            .map(|&bytes| f32::from_le_bytes(bytes))
+            .collect();
+        Some(Self {
+            start: usize::from(u16::from_le_bytes([*low, *high])),
+            samples,
+        })
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = (self.start as u16).to_le_bytes().to_vec();
+        bytes.extend(self.samples.iter().flat_map(|sample| sample.to_le_bytes()));
+        bytes
+    }
+}

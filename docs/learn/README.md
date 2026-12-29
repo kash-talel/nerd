@@ -40,7 +40,7 @@ in code, so tests never need to play audio.
 How bytes become sound: each group of 4 bits picks one of 16 pitches, and four such pitches play at
 once.
 
-### 31: Goertzel (`31-goertzel.md`, [#27](https://github.com/kash-talel/nerd/issues/27))
+### 31: Goertzel ([`31-goertzel.md`](31-goertzel.md), [#27](https://github.com/kash-talel/nerd/issues/27))
 
 How the receiver measures how strong one particular pitch is, without computing all the others, and
 how it turns those measurements back into bytes and a level of doubt about each one.

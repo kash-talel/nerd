@@ -5,8 +5,11 @@
 //! `docs/learn/README.md` lists them.
 //!
 //! The crate does no I/O: no devices, files, clocks or threads, so it can be tested with plain
-//! sample buffers. So far it has the numbers of the air format ([`profile`]) and the sender's tones
-//! ([`modulate`]).
+//! sample buffers. So far it has the numbers of the air format ([`profile`]), the sender's tones
+//! ([`modulate`]) and the receiver's measurement of them ([`demodulate`], [`goertzel`]).
 
+pub mod demodulate;
+pub mod goertzel;
+pub mod input;
 pub mod modulate;
 pub mod profile;
