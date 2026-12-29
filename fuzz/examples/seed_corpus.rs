@@ -13,6 +13,7 @@ use nerd_fec::rs::ReedSolomon;
 use nerd_fuzz::{Area, Marked, Recording, Word};
 use nerd_modem::modulate::{render, symbols_from_bytes};
 use nerd_modem::profile::Profile;
+use nerd_modem::sync::lead_in;
 
 /// The codes of the Air Book, the longest one and the shortest one.
 const CODES: [(usize, usize); 5] = [(32, 8), (28, 24), (32, 28), (255, 223), (2, 1)];
@@ -88,6 +89,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     ] {
         let samples = samples.to_vec();
         write("demodulate", name, &Recording { start, samples }.bytes())?;
+    }
+
+    let start_of_message = lead_in(&Profile::AUDIBLE);
+    for (name, start, samples) in [
+        ("chirp", 0, &start_of_message[..]),
+        ("second-block", 50_000, &start_of_message),
+        ("half-a-chirp", 9_000, &start_of_message[4_800..]),
+        ("tones", 9_000, &tones[480..1_440]),
+        ("not-clean", 9_000, &not_clean),
+        ("silence", 0, &[0.0]),
+    ] {
+        let samples = samples.to_vec();
+        write("detect", name, &Recording { start, samples }.bytes())?;
     }
     Ok(())
 }

@@ -25,7 +25,8 @@ hound = "3.5"
 
 # The channel simulator (tests and tools only). `libm` gives the same bits on every OS.
 libm = "0.2"
-# Its last bits differ between systems; `nerd-channel` rounds them away (`echo.rs`).
+# The receiver's chirp search (`nerd-modem`) and the simulator's echo. Its last bits differ between
+# systems; `nerd-channel` rounds them away (`echo.rs`).
 rustfft = "6.4"
 
 # Test-only: used from `[dev-dependencies]`, and `rand_chacha` by nerd-channel. Conventions:
@@ -39,6 +40,16 @@ reed-solomon = "0.2.1"
 # The modem's tests run millions of samples through its loops, which are about ten times slower without
 # optimisation. Overflow checks and debug assertions stay on.
 [profile.dev.package.nerd-modem]
+opt-level = 2
+
+# The same goes for the simulated channel in front of it and the generator of its noise.
+[profile.dev.package.nerd-channel]
+opt-level = 2
+
+[profile.dev.package.libm]
+opt-level = 2
+
+[profile.dev.package.rand_chacha]
 opt-level = 2
 
 [workspace.lints.rust]

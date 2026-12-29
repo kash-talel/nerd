@@ -6,10 +6,12 @@
 //!
 //! The crate does no I/O: no devices, files, clocks or threads, so it can be tested with plain
 //! sample buffers. So far it has the numbers of the air format ([`profile`]), the sender's tones
-//! ([`modulate`]) and the receiver's measurement of them ([`demodulate`], [`goertzel`]).
+//! ([`modulate`]), the receiver's measurement of them ([`demodulate`], [`goertzel`]) and the chirps that
+//! mark the start and the end of a message ([`sync`]).
 
 pub mod demodulate;
 pub mod goertzel;
 pub mod input;
 pub mod modulate;
 pub mod profile;
+pub mod sync;

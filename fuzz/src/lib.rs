@@ -82,8 +82,9 @@ impl<'a> Area<'a> {
     }
 }
 
-/// The input of `demodulate`: where the second symbol starts (two bytes, low first), then the bits of
-/// `f32` samples (four bytes each, low first), which the target repeats until they fill a recording.
+/// The input of `demodulate` and `detect`: a position (two bytes, low first), then the bits of `f32`
+/// samples (four bytes each, low first), which the target repeats until they fill a recording. The
+/// position is where the second symbol starts for `demodulate`, and where the samples start for `detect`.
 pub struct Recording {
     pub start: usize,
     pub samples: Vec<f32>,
