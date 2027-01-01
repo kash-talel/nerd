@@ -536,3 +536,8 @@ The order of the stages is the order the sound meets them: sender's clock, speak
 room, noise, then the recording machine's processing. Each preset ends by clipping at 1, the largest
 sample a recording can hold. None of these presets is a measurement of a real
 place. `hostile` is there to see how the receiver fails, not to promise that it succeeds.
+
+A test may also ask how much worse a situation can get before messages are lost. `presets::ADJUSTABLE`
+gives each preset with its usual [`Conditions`](../../crates/nerd-channel/src/presets.rs), the SNR of
+the hiss and the clock drift, and takes others. The [loopback
+suite](../testing/README.md#loopback-suite) sends random messages through the whole modem that way.

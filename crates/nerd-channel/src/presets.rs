@@ -9,6 +9,9 @@
 //! [`Awgn`] measures it.
 //!
 //! Every preset ends with a [`Clip`] at 1, as a recording cannot hold a larger sample.
+//!
+//! A test that sweeps the noise or the clocks takes a preset from [`ADJUSTABLE`] and gives it other
+//! [`Conditions`]. Everything else about the situation stays.
 
 use crate::{
     Agc, Awgn, Bursts, Channel, Clip, ClockDrift, Gain, LaptopResponse, NoiseSuppressor, Offset,
@@ -28,6 +31,40 @@ pub const ALL: [(&str, Preset); 6] = [
     ("hostile", hostile),
 ];
 
+/// The two numbers of a preset that a test may want to vary.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Conditions {
+    /// The signal-to-noise ratio of the preset's hiss, as [`Awgn::snr_db`].
+    pub snr_db: f64,
+    /// How far the sender's clock is ahead, as [`ClockDrift::ppm`]. At 0 the preset has no such stage.
+    pub drift_ppm: f64,
+}
+
+/// A preset for a seed, with other [`Conditions`] than its usual ones.
+pub type Adjustable = fn(u64, Conditions) -> Channel;
+
+/// Every preset with its name, the conditions that stand for its situation, and the channel for any
+/// others. The names and their order are those of [`ALL`].
+pub const ADJUSTABLE: [(&str, Conditions, Adjustable); 6] = [
+    ("quiet_desk", QUIET_DESK, quiet_desk_in),
+    ("office", OFFICE, office_in),
+    ("cafe", CAFE, cafe_in),
+    ("echoey_kitchen", ECHOEY_KITCHEN, echoey_kitchen_in),
+    ("laptop_to_laptop_1m", LAPTOPS, laptop_to_laptop_1m_in),
+    ("hostile", HOSTILE, hostile_in),
+];
+
+const fn conditions(snr_db: f64, drift_ppm: f64) -> Conditions {
+    Conditions { snr_db, drift_ppm }
+}
+
+const QUIET_DESK: Conditions = conditions(30.0, 0.0);
+const OFFICE: Conditions = conditions(20.0, 20.0);
+const CAFE: Conditions = conditions(10.0, 40.0);
+const ECHOEY_KITCHEN: Conditions = conditions(25.0, 0.0);
+const LAPTOPS: Conditions = conditions(25.0, 100.0);
+const HOSTILE: Conditions = conditions(6.0, -150.0);
+
 /// Up to a second before the message and up to half a second after it.
 fn unknown_start(seed: u64) -> Channel {
     Channel::new(seed).then(Offset {
@@ -36,13 +73,29 @@ fn unknown_start(seed: u64) -> Channel {
     })
 }
 
+/// [`unknown_start`], then the sender's clock, if it differs at all.
+fn sender(seed: u64, drift_ppm: f64) -> Channel {
+    let channel = unknown_start(seed);
+    if drift_ppm == 0.0 {
+        channel
+    } else {
+        channel.then(ClockDrift { ppm: drift_ppm })
+    }
+}
+
 /// The easiest one. Two devices close together on a desk in a quiet, soft room: a short echo
 /// ([`RoomEcho::dry`]) and faint hiss, 30 dB SNR. No clock drift.
 #[must_use]
 pub fn quiet_desk(seed: u64) -> Channel {
-    unknown_start(seed)
+    quiet_desk_in(seed, QUIET_DESK)
+}
+
+fn quiet_desk_in(seed: u64, conditions: Conditions) -> Channel {
+    sender(seed, conditions.drift_ppm)
         .then(RoomEcho::dry())
-        .then(Awgn { snr_db: 30.0 })
+        .then(Awgn {
+            snr_db: conditions.snr_db,
+        })
         .then(Clip { level: 1.0 })
 }
 
@@ -50,10 +103,15 @@ pub fn quiet_desk(seed: u64) -> Channel {
 /// (ventilation and computers) and somebody typing nearby, 4 clicks a second.
 #[must_use]
 pub fn office(seed: u64) -> Channel {
-    unknown_start(seed)
-        .then(ClockDrift { ppm: 20.0 })
+    office_in(seed, OFFICE)
+}
+
+fn office_in(seed: u64, conditions: Conditions) -> Channel {
+    sender(seed, conditions.drift_ppm)
         .then(RoomEcho::living_room())
-        .then(Awgn { snr_db: 20.0 })
+        .then(Awgn {
+            snr_db: conditions.snr_db,
+        })
         .then(Bursts {
             rate_hz: 4.0,
             duration_ms: 15.0,
@@ -66,14 +124,19 @@ pub fn office(seed: u64) -> Channel {
 /// and spoons once a second. The background is hiss: voices and music are **not** modelled.
 #[must_use]
 pub fn cafe(seed: u64) -> Channel {
-    unknown_start(seed)
-        .then(ClockDrift { ppm: 40.0 })
+    cafe_in(seed, CAFE)
+}
+
+fn cafe_in(seed: u64, conditions: Conditions) -> Channel {
+    sender(seed, conditions.drift_ppm)
         .then(RoomEcho {
             rt60_s: 0.6,
             direct_to_reverb_db: 3.0,
             early_reflections: 6,
         })
-        .then(Awgn { snr_db: 10.0 })
+        .then(Awgn {
+            snr_db: conditions.snr_db,
+        })
         .then(Bursts {
             rate_hz: 1.0,
             duration_ms: 40.0,
@@ -86,9 +149,15 @@ pub fn cafe(seed: u64) -> Channel {
 /// and then a cupboard door or a pan.
 #[must_use]
 pub fn echoey_kitchen(seed: u64) -> Channel {
-    unknown_start(seed)
+    echoey_kitchen_in(seed, ECHOEY_KITCHEN)
+}
+
+fn echoey_kitchen_in(seed: u64, conditions: Conditions) -> Channel {
+    sender(seed, conditions.drift_ppm)
         .then(RoomEcho::kitchen())
-        .then(Awgn { snr_db: 25.0 })
+        .then(Awgn {
+            snr_db: conditions.snr_db,
+        })
         .then(Bursts {
             rate_hz: 0.3,
             duration_ms: 150.0,
@@ -102,15 +171,20 @@ pub fn echoey_kitchen(seed: u64) -> Channel {
 /// at 25 dB SNR.
 #[must_use]
 pub fn laptop_to_laptop_1m(seed: u64) -> Channel {
-    unknown_start(seed)
-        .then(ClockDrift { ppm: 100.0 })
+    laptop_to_laptop_1m_in(seed, LAPTOPS)
+}
+
+fn laptop_to_laptop_1m_in(seed: u64, conditions: Conditions) -> Channel {
+    sender(seed, conditions.drift_ppm)
         .then(LaptopResponse)
         .then(RoomEcho {
             rt60_s: 0.4,
             direct_to_reverb_db: 3.0,
             early_reflections: 5,
         })
-        .then(Awgn { snr_db: 25.0 })
+        .then(Awgn {
+            snr_db: conditions.snr_db,
+        })
         .then(Clip { level: 1.0 })
 }
 
@@ -121,12 +195,17 @@ pub fn laptop_to_laptop_1m(seed: u64) -> Channel {
 /// is not promised to decode this.
 #[must_use]
 pub fn hostile(seed: u64) -> Channel {
-    unknown_start(seed)
-        .then(ClockDrift { ppm: -150.0 })
+    hostile_in(seed, HOSTILE)
+}
+
+fn hostile_in(seed: u64, conditions: Conditions) -> Channel {
+    sender(seed, conditions.drift_ppm)
         .then(LaptopResponse)
         .then(RoomEcho::bathroom())
         .then(Gain { db: -6.0 })
-        .then(Awgn { snr_db: 6.0 })
+        .then(Awgn {
+            snr_db: conditions.snr_db,
+        })
         .then(Bursts {
             rate_hz: 2.0,
             duration_ms: 50.0,

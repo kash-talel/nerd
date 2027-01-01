@@ -18,6 +18,31 @@ No test plays a sound or opens a microphone. Signal tests go through the channel
 `NERD_NO_DEVICES=1`, and device code must refuse to open a device when it is set. Over-the-air tests
 are manual.
 
+## Loopback suite
+
+[`crates/nerd-modem/tests/loopback.rs`](../../crates/nerd-modem/tests/loopback.rs) runs the whole modem
+against the channel presets: random body, frame, sound, channel, `Receiver`, body. Every row of its
+tables names a preset, its noise and clock drift, a body length and the least share of the seeded trials
+that must succeed. It has two tiers:
+
+```sh
+cargo test -p nerd-modem --test loopback                 # fast: 8 trials a row, part of every test run
+cargo test -p nerd-modem --test loopback -- --ignored    # slow: 50 trials a row, some minutes
+```
+
+Run the slow tier after a change to the modem, the error correction or the channel simulator; CI does
+not. A failing row prints each failed seed with a command that runs it alone and shows what the
+receiver reported. In a POSIX shell:
+
+```sh
+NERD_LOOPBACK_TRIAL=office,20,20,48,3 cargo test -p nerd-modem --test loopback one_trial -- --nocapture
+```
+
+In PowerShell, set `$env:NERD_LOOPBACK_TRIAL = 'office,20,20,48,3'` first, and remove it afterwards.
+
+The minima are regression floors, measured on this receiver. Do not lower one to make a change pass
+without saying why in the pull request.
+
 ## Seeded randomness
 
 Every random input in a test comes from `ChaCha8Rng` with a fixed seed:
