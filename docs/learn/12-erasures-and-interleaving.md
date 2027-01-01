@@ -459,16 +459,16 @@ Bodies that arrived, of 1000:
 | Threshold | Noise | Noisy laptops | Laptops |
 |---:|---:|---:|---:|
 | none (errors only) | 499 | 397 | 995 |
-| 1.1 | 559 | 425 | 995 |
-| 1.2 | 591 | 456 | 995 |
-| 1.5 | 610 | 492 | 999 |
-| 2 | 609 | 496 | 1000 |
-| **3** | **608** | **493** | **1000** |
-| 5 | 610 | 493 | 1000 |
-| 7 | 612 | 491 | 1000 |
-| 10 | 611 | 492 | 1000 |
-| 30 | 612 | 491 | 1000 |
-| 100 | 564 | 487 | 1000 |
+| 1.1 | 560 | 426 | 995 |
+| 1.2 | 596 | 458 | 995 |
+| 1.5 | 612 | 494 | 999 |
+| 2 | 611 | 497 | 1000 |
+| **3** | **610** | **494** | **1000** |
+| 5 | 612 | 494 | 1000 |
+| 7 | 615 | 493 | 1000 |
+| 10 | 614 | 494 | 1000 |
+| 30 | 615 | 493 | 1000 |
+| 100 | 565 | 488 | 1000 |
 
 The curve rises quickly and is then flat: from 2 to 30 the differences are only luck. It is flat because the
 decoder sorts the doubts. Marking too many bytes does little harm if the worst ones are used first. We
@@ -482,7 +482,7 @@ laptops**. In the normal use the 5 lost messages of 1000 become none. But it is 
 at -14 dB, 1 dB more noise than in the table, no body arrived with or without erasures.
 
 The price is the one from part 1: marks use up the parity that checks the repair. In the noisy channels
-12 to 15 of the 1000 bodies came out *wrong* with threshold 3, compared with 1 to 4 for errors only. The extra
+11 to 13 of the 1000 bodies came out *wrong* with threshold 3, compared with 1 to 4 for errors only. The extra
 ones would have been lost anyway, and the encryption layer rejects them. That is one more reason why a
 decoded body is never trusted.
 
@@ -509,6 +509,11 @@ encodes every body it gets as the sender would have done, and counts the bytes t
 arrived. The body with the fewest differences wins. The body that was really sent differs only in the
 bytes that the channel damaged. A wrong one also differs wherever its own bytes and parity differ from
 the true ones, so it is further away. Here it was 5 differences against 16.
+
+The steps without erasures can also give no body at all, and then the first try that gives one can be
+the wrong one for the same reason: it had too many marks for C2, too. So the rule does not depend on where
+the first body comes from. If C2 had to ignore marks on the way to it, the later tries are made and
+compared with it.
 
 This makes a wrong body rarer, not impossible: the demodulator can be sure of a wrong byte, and then no
 try finds the true body. The encryption layer still has the last word.
