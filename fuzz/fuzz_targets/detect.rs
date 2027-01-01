@@ -17,8 +17,8 @@ fuzz_target!(|input: &[u8]| {
     let Some(Recording { start, samples }) = Recording::parse(input) else {
         return;
     };
-    // `start` zeros, then the samples, over and over. Long enough for two blocks of the search, whose
-    // first one judges about 46,000 positions.
+    // `start` zeros, then the samples, over and over. Long enough for several blocks of the search, each
+    // of which judges about 13,500 positions.
     let silence = std::iter::repeat_n(0.0, start);
     let samples: Vec<f32> = silence
         .chain(samples.into_iter().cycle())

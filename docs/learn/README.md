@@ -50,10 +50,10 @@ how it turns those measurements back into bytes and a level of doubt about each 
 How the receiver finds where a message starts in a noisy recording, by comparing the recording with
 a copy of a known rising sweep.
 
-### 33: Framing ([`33-framing.md`](33-framing.md), [#29](https://github.com/kash-talel/nerd/issues/29))
+### 33: Framing ([`33-framing.md`](33-framing.md), [#29](https://github.com/kash-talel/nerd/issues/29), [#30](https://github.com/kash-talel/nerd/issues/30))
 
-The fixed layout of a message: lead-in, header, body and lead-out, and how to read a length that an
-attacker may have chosen.
+The fixed layout of a message: lead-in, header, body and lead-out, how to read a length that an
+attacker may have chosen, and how to receive from a stream that arrives in pieces.
 
 ### 34: Measuring with FER curves (`34-measuring.md`, [#33](https://github.com/kash-talel/nerd/issues/33))
 

@@ -56,8 +56,8 @@ time. So:
 2. Multiply it with the prepared spectrum of the chirp.
 3. Turn the product back (inverse FFT). The result has the sums of all positions at once.
 
-A block is 65,536 samples. Near its end, the chirp would stick out, so those positions are left to the next
-block, which overlaps this one. That is called **overlap-save**. Ten minutes of sound take about 3 seconds.
+A block is 32,768 samples. Near its end, the chirp would stick out, so those positions are left to the next
+block, which overlaps this one. That is called **overlap-save**. Ten minutes of sound take a few seconds.
 As the blocks have a fixed size, a longer recording needs more time but not more memory.
 
 ### The envelope
@@ -151,7 +151,8 @@ let start = detector.detect(&recording);           // Option<SyncPoint>
 A `SyncPoint` has the `sample_index` of the first sample of the chirp, the `fractional_offset` and
 `peak_to_floor_db`. The first symbol of the header starts 12,000 samples after the chirp does. Only chirps
 that are completely inside the recording are found. A chirp that has only half arrived is found when the
-search runs again with the rest.
+search runs again with the rest. For a live stream, the `Receiver` of [chapter 33](33-framing.md#listening-to-a-stream)
+takes care of that.
 
 ## Check yourself
 

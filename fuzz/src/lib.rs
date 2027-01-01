@@ -115,9 +115,10 @@ pub fn heard(bytes: &[u8]) -> Vec<SoftSymbol> {
         .collect()
 }
 
-/// The input of `demodulate` and `detect`: a position (two bytes, low first), then the bits of `f32`
-/// samples (four bytes each, low first), which the target repeats until they fill a recording. The
-/// position is where the second symbol starts for `demodulate`, and where the samples start for `detect`.
+/// The input of `demodulate`, `detect` and `receiver_audio`: a number (two bytes, low first), then the bits
+/// of `f32` samples (four bytes each, low first), which the target repeats until they fill a recording.
+/// The number is where the second symbol starts for `demodulate`, where the samples start for `detect`, and
+/// the length of the pieces for `receiver_audio`.
 pub struct Recording {
     pub start: usize,
     pub samples: Vec<f32>,

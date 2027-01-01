@@ -117,6 +117,7 @@ its own that `cargo test --workspace` does not see:
 | `wav_read` | a WAV file | at most 1 s of samples or an error; accepted samples survive writing and reading again bit for bit |
 | `demodulate` | where a symbol starts, samples of any value | four half bytes for each symbol, confidences within their range; an error if the samples end too early |
 | `detect` | how much silence comes first, samples of any value | a chirp that is found lies inside the recording and reaches the threshold |
+| `receiver_audio` | the length of the pieces, samples of any value, alone and on top of a message | the pieces do not change the events; no header claims more than the cap; a body has the claimed length |
 
 The byte layout of each codec input is in [`fuzz/src/lib.rs`](../../fuzz/src/lib.rs).
 

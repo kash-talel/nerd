@@ -99,8 +99,9 @@ impl Detector {
     pub fn new(profile: &Profile) -> Self {
         let chirp = render(&profile.lead_in, profile);
         let floor_reach = (chirp.len() / 2).max(2 * PEAK_REACH);
-        // At least half of a block's positions are then new ones.
-        let size = (2 * (chirp.len() + 2 * floor_reach)).next_power_of_two();
+        // At least a third of a block's positions are then new ones. Longer blocks would save a little
+        // work, but the receiver has to wait until a block is full.
+        let size = (3 * (chirp.len() + 2 * floor_reach) / 2).next_power_of_two();
         let mut planner = FftPlanner::new();
         let forward = planner.plan_fft_forward(size);
         let inverse = planner.plan_fft_inverse(size);
@@ -153,54 +154,133 @@ impl Detector {
             return None;
         }
         let last = samples.len().checked_sub(self.chirp_len)?;
-        let size = self.filter.len();
         let reach = self.floor_reach;
-        // The filter needs `chirp_len` samples for each position, and the floor needs positions on both
-        // sides. What is left are the positions that this block can judge.
-        let positions = size - self.chirp_len + 1;
-        let step = positions - 2 * reach;
-
-        let mut buffer = Vec::with_capacity(size);
-        let mut scratch = vec![
-            Complex::default();
-            self.forward
-                .get_inplace_scratch_len()
-                .max(self.inverse.get_inplace_scratch_len())
-        ];
-        let mut output = Output::default();
+        let step = self.step();
+        let mut work = self.workspace();
         for first in (0..=last).step_by(step) {
-            // Position `i` of the block is position `first + i - reach` of the recording.
-            buffer.clear();
-            buffer.resize(reach.saturating_sub(first), Complex::default());
             let heard = samples
                 .get(first.saturating_sub(reach)..)
                 .unwrap_or_default();
-            buffer.extend(
-                heard
-                    .iter()
-                    .take(size - buffer.len())
-                    .map(|&x| Complex::new(f64::from(clean(x)), 0.0)),
+            let found = self.search_block(
+                reach.saturating_sub(first),
+                heard.iter().copied(),
+                step.min(last - first + 1),
+                &mut work,
             );
-            buffer.resize(size, Complex::default());
-
-            self.forward.process_with_scratch(&mut buffer, &mut scratch);
-            for (x, h) in buffer.iter_mut().zip(&self.filter) {
-                *x *= h;
-            }
-            self.inverse.process_with_scratch(&mut buffer, &mut scratch);
-            output.load(&buffer[..positions]);
-
-            let judged = step.min(last - first + 1);
-            let found = (0..judged).find_map(|i| Some((i, output.chirp_at(i + reach, reach)?)));
-            if let Some((i, (fractional_offset, peak_to_floor_db))) = found {
+            if let Some(point) = found {
                 return Some(SyncPoint {
-                    sample_index: first + i,
-                    fractional_offset,
-                    peak_to_floor_db,
+                    sample_index: first + point.sample_index,
+                    ..point
                 });
             }
         }
         None
+    }
+
+    /// The length of the chirp in samples.
+    pub(crate) const fn chirp_len(&self) -> usize {
+        self.chirp_len
+    }
+
+    /// The samples before a position that a block needs to judge it.
+    pub(crate) const fn reach(&self) -> usize {
+        self.floor_reach
+    }
+
+    /// The number of samples in a block.
+    pub(crate) fn block_len(&self) -> usize {
+        self.filter.len()
+    }
+
+    /// The number of positions that a block can judge: the filter needs `chirp_len` samples for each
+    /// position, and the floor needs `reach` positions on both sides.
+    pub(crate) fn step(&self) -> usize {
+        self.block_len() - self.chirp_len + 1 - 2 * self.floor_reach
+    }
+
+    /// The memory that the filter takes, in bytes. The tables of the FFT are not counted.
+    #[cfg(test)]
+    pub(crate) fn bytes(&self) -> usize {
+        self.filter.capacity() * size_of::<Complex<f64>>()
+    }
+
+    /// The memory that [`search_block`](Self::search_block) needs. It does not grow there.
+    pub(crate) fn workspace(&self) -> Workspace {
+        let size = self.block_len();
+        let positions = size - self.chirp_len + 1;
+        let scratch_len = self
+            .forward
+            .get_inplace_scratch_len()
+            .max(self.inverse.get_inplace_scratch_len());
+        Workspace {
+            buffer: Vec::with_capacity(size),
+            scratch: vec![Complex::default(); scratch_len],
+            output: Output {
+                power: Vec::with_capacity(positions),
+                sums: Vec::with_capacity(positions + 1),
+            },
+        }
+    }
+
+    /// Finds the first chirp at the first `judged` positions of a block, at most [`step`](Self::step).
+    /// The `sample_index` of the result counts from the first of these positions.
+    ///
+    /// The block is `missing` zeros, then `heard`, then zeros if that is not enough. Together, `missing`
+    /// and the samples of `heard` before the first position are [`reach`](Self::reach) samples.
+    pub(crate) fn search_block(
+        &self,
+        missing: usize,
+        heard: impl Iterator<Item = f32>,
+        judged: usize,
+        work: &mut Workspace,
+    ) -> Option<SyncPoint> {
+        let Workspace {
+            buffer,
+            scratch,
+            output,
+        } = work;
+        let size = self.block_len();
+        buffer.clear();
+        buffer.resize(missing.min(size), Complex::default());
+        buffer.extend(
+            heard
+                .take(size - buffer.len())
+                .map(|x| Complex::new(f64::from(clean(x)), 0.0)),
+        );
+        buffer.resize(size, Complex::default());
+
+        self.forward.process_with_scratch(buffer, scratch);
+        for (x, h) in buffer.iter_mut().zip(&self.filter) {
+            *x *= h;
+        }
+        self.inverse.process_with_scratch(buffer, scratch);
+        output.load(&buffer[..=size - self.chirp_len]);
+
+        let reach = self.floor_reach;
+        (0..judged.min(self.step())).find_map(|i| {
+            let (fractional_offset, peak_to_floor_db) = output.chirp_at(i + reach, reach)?;
+            Some(SyncPoint {
+                sample_index: i,
+                fractional_offset,
+                peak_to_floor_db,
+            })
+        })
+    }
+}
+
+/// The buffers of a search, kept from one block to the next.
+pub(crate) struct Workspace {
+    buffer: Vec<Complex<f64>>,
+    scratch: Vec<Complex<f64>>,
+    output: Output,
+}
+
+impl Workspace {
+    /// The memory that the buffers take, in bytes.
+    #[cfg(test)]
+    pub(crate) fn bytes(&self) -> usize {
+        (self.buffer.capacity() + self.scratch.capacity()) * size_of::<Complex<f64>>()
+            + (self.output.power.capacity() + self.output.sums.capacity()) * size_of::<f64>()
     }
 }
 
@@ -213,7 +293,6 @@ impl fmt::Debug for Detector {
 }
 
 /// The output of the matched filter for one block.
-#[derive(Default)]
 struct Output {
     /// The power at each position.
     power: Vec<f64>,

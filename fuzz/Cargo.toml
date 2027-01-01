@@ -70,3 +70,10 @@ path = "fuzz_targets/detect.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "receiver_audio"
+path = "fuzz_targets/receiver_audio.rs"
+test = false
+doc = false
+bench = false

@@ -106,6 +106,32 @@ half", and no bytes in the error. Such bytes would be tempting to print or log, 
 And if everything passes? Then the message arrived as *somebody* sent it. Reed-Solomon repairs damage; it does
 not know who is speaking. That is the job of the encryption, in chapters 41 and 42.
 
+## Listening to a stream
+
+So far we had a whole recording. A sound card delivers pieces instead, 480 samples now and 1,024 the next
+time, and a chirp may be cut in two. The `Receiver` in
+[`receiver.rs`](../../crates/nerd-modem/src/receiver.rs) collects the pieces. It is always in one of three
+**states**, and each waits for a certain amount of sound:
+
+| State | Waits for | Then |
+|---|---|---|
+| searching | a full block for the chirp search | chirp found: header |
+| header | the next symbol, 16 times | all checks passed: body. If not: searching |
+| body | the next symbol, as often as the header says | searching |
+
+**The pieces must not matter.** If the receiver looked at the sound whenever a piece arrives, the same message
+could be found on one computer and missed on another. So it ignores where pieces end, and acts only when the
+amount it waits for is there. A test cuts the same sound in many random ways and compares everything that
+the receiver reports.
+
+**It can go back.** Somebody plays a chirp and a header that promises 560 bytes, and then nothing. Your
+friend's real message starts one second later. A receiver that forgets what it heard would listen to the
+false message for 19 seconds and miss the real one. So it keeps the sound since the chirp, and after a
+failure it searches that sound again, from just after the false chirp.
+
+**It never needs more memory.** The longest message has a fixed length, so what must be kept has one too:
+20 seconds, or 3.9 MB. All of it is set aside at the start. After ten minutes of noise it is still the same.
+
 ## In the code
 
 ```rust
@@ -116,6 +142,10 @@ let samples = sound(&symbols, &Profile::AUDIBLE);        // with both chirps: 1.
 let header = decode_header(&heard[..HEADER_SYMBOLS], &Profile::AUDIBLE)?;
 let area = &heard[HEADER_SYMBOLS..][..header.body_symbols()];
 let body = decode_body(&header, area)?;
+
+// Or all of it at once, for a stream:
+let mut receiver = Receiver::new(&Profile::AUDIBLE);
+for event in receiver.push(&samples) { /* Locked, HeaderDecoded, Progress, Frame, Failed, ... */ }
 ```
 
 How we know it is right: the tests compare the bytes with the worked example of the
