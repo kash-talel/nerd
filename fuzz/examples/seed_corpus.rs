@@ -118,6 +118,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         let samples = samples.to_vec();
         write("detect", name, &Recording { start, samples }.bytes())?;
     }
+
+    // `start` is the length of the pieces.
+    for (name, start, samples) in [
+        ("clean-message", 1_000, &[0.0][..]),
+        ("chirp-first", 480, &start_of_message),
+        ("tones", 4_096, &tones[480..1_440]),
+        ("not-clean", 16, &not_clean),
+        ("nothing", 65_535, &[]),
+    ] {
+        let samples = samples.to_vec();
+        write(
+            "receiver_audio",
+            name,
+            &Recording { start, samples }.bytes(),
+        )?;
+    }
     Ok(())
 }
 

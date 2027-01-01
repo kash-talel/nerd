@@ -96,13 +96,27 @@ pub fn demodulate(
                 .checked_add(profile.tone_len)
                 .and_then(|end| samples.get(start..end))
                 .ok_or(AudioTooShort { symbol })?;
-            block.clear();
-            block.extend(tones.iter().enumerate().map(|(n, &x)| {
-                f64::from(clean(x)) * ramp_gain(n, profile.tone_len, profile.ramp_len)
-            }));
-            Ok(measure(&block, symbol, profile))
+            Ok(listen(tones.iter().copied(), symbol, profile, &mut block))
         })
         .collect()
+}
+
+/// Listens to symbol number `index`, whose tones are the [`Profile::tone_len`] samples of `tones`.
+/// `block` is memory to work in; what is in it does not matter.
+pub(crate) fn listen(
+    tones: impl Iterator<Item = f32>,
+    index: usize,
+    profile: &Profile,
+    block: &mut Vec<f64>,
+) -> SoftSymbol {
+    block.clear();
+    block.extend(
+        tones
+            .take(profile.tone_len)
+            .enumerate()
+            .map(|(n, x)| f64::from(clean(x)) * ramp_gain(n, profile.tone_len, profile.ramp_len)),
+    );
+    measure(block, index, profile)
 }
 
 /// Finds the loudest tone of each sub-band in `block`, the windowed tone part of symbol number `index`.
