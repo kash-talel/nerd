@@ -108,12 +108,13 @@ pub fn encode(body: &[u8]) -> Result<Vec<u8>, BodyTooLong> {
 /// `doubt` says for each byte of `air` how unsure the demodulator was: 0 for a byte that it trusts,
 /// and a higher number for a byte that is more likely to be wrong. The steps of the Air Book come
 /// first and do not look at it. If they fail, a few tries follow that erase the most doubtful bytes in
-/// codewords that C1 cannot repair by itself, with more and more erasures, and the first one that
-/// gives a valid body counts.
+/// codewords that C1 cannot repair by itself, with more and more erasures, until one of them gives a
+/// valid body.
 ///
-/// The steps can also give a wrong body, above all if C2 had to ignore the marks of C1, which happens
-/// in short bodies. Then the same tries run although the steps succeeded, and the body that was sent
-/// with the fewest bytes different from `air` counts. On a tie, that is the one of the steps.
+/// A body can be valid and wrong, above all if C2 had to ignore the marks of C1, which happens in
+/// short bodies. If that was so for the first valid body, from the steps or from a try, the tries go
+/// on, and of all the bodies the one that was sent with the fewest bytes different from `air` counts.
+/// On a tie, that is the one found first.
 ///
 /// The work and the memory are bounded by [`MAX_BODY_LEN`], whatever the arguments are.
 ///
@@ -136,18 +137,21 @@ pub fn decode(air: &[u8], doubt: &[u8], body_len: usize) -> Result<Decoded, Deco
         many_doubts: 0,
     };
     // These are exactly the steps of the Air Book.
-    let (mut best, marks_ignored) = decode_words(words.clone(), &doubt, no_marks, body_len);
+    // `compare` says whether C2 had to ignore marks on the way to the first body.
+    let (mut best, mut compare) = decode_words(words.clone(), &doubt, no_marks, body_len);
     if doubt.iter().all(|&d| d == 0) {
         return best;
     }
     // C2 did not hear from C1 that a codeword was lost, so it may have "repaired" the body into
     // another one. Such a body is further from what arrived than the one that was sent.
-    let compare = best.is_ok() && marks_ignored;
     for marks in TRIES_WITH_DOUBTS {
         if best.is_ok() && !compare {
             break;
         }
-        let (next, _) = decode_words(words.clone(), &doubt, marks, body_len);
+        let (next, marks_ignored) = decode_words(words.clone(), &doubt, marks, body_len);
+        if best.is_err() {
+            compare = marks_ignored;
+        }
         best = match (best, next) {
             (Ok(best), Ok(next)) if distance(&next, air) < distance(&best, air) => Ok(next),
             (Ok(best), _) => Ok(best),
@@ -661,6 +665,44 @@ mod tests {
             }
         );
         assert!(distance(&with, &air) < distance(&without, &air));
+    }
+
+    /// Here the steps of the Air Book give no body. The first try that gives one ignored marks and
+    /// gives a wrong one, so the later tries have to be compared with it.
+    #[test]
+    fn doubts_replace_a_wrong_body_of_an_earlier_try() {
+        let body = body(84);
+        let mut air = encode(&body).unwrap();
+        let mut doubt = trusted(&air);
+        for (index, error, d) in [
+            (40, 0xF7, 79),
+            (57, 0xE6, 143),
+            (73, 0x2B, 161),
+            (105, 0x50, 250),
+            (107, 0x11, 5),
+            (111, 0x0F, 174),
+            (113, 0x8A, 122),
+            (119, 0xAD, 200),
+            // Doubted although it is right.
+            (84, 0, 191),
+        ] {
+            air[index] ^= error;
+            doubt[index] = d;
+        }
+        assert!(decode(&air, &trusted(&air), 84).is_err());
+        let (first, marks_ignored) = decode_words(
+            from_air_order(&air, C1_LEN),
+            &from_air_order(&doubt, C1_LEN),
+            TRIES_WITH_DOUBTS[0],
+            84,
+        );
+        assert!(marks_ignored);
+        let first = first.unwrap();
+        assert_ne!(first.body, body);
+
+        let with = decode(&air, &doubt, 84).unwrap();
+        assert_eq!(with.body, body);
+        assert!(distance(&with, &air) < distance(&first, &air));
     }
 
     /// Bytes from the air that are close to a codeword or far from all of them, with any doubts.
