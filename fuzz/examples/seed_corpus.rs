@@ -77,6 +77,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         let seed = Frame { data, area: &area }.bytes();
         write("frame", &format!("header-{kind:02x}"), &seed)?;
     }
+    // More damage than can be found, and a low confidence in exactly these bytes.
+    let data = [0x6E, 0x64, 1, 1, 1, 0, 0, 24];
+    let mut area = damage(&circ::encode(&pattern(24))?, 4..8);
+    area.extend([[0; 8], [40; 8]].concat());
+    write("frame", "doubts", &Frame { data, area: &area }.bytes())?;
     let data = [0x6E, 0x64, 1, 1, 2, 0, 0xFF, 0xFF];
     write("frame", "over-the-cap", &Frame { data, area: &[] }.bytes())?;
 

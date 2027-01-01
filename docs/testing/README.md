@@ -113,7 +113,7 @@ its own that `cargo test --workspace` does not see:
 | `rs_decode` | n, k, a received word | the result is a codeword close enough to the word, or the word is unchanged; (n − k) / 2 errors are always repaired |
 | `rs_erasures` | n, k, an erasure list, a word | the same with marks, 2·errors + marks ≤ n − k, and bad lists are rejected; damage within that limit is always repaired |
 | `circ_decode` | body length, received bytes, doubts | a body of that length or an error; doubts never cost a body; a burst of 2 bytes per C1 codeword is always repaired |
-| `frame` | 8 header bytes, received bytes | a header is accepted exactly if all its fields are valid, and never asks for more than the cap; a body of the length in the header or an error |
+| `frame` | 8 header bytes, received bytes, confidences | a header is accepted exactly if all its fields are valid, and never asks for more than the cap; a body of the length in the header or an error; a low confidence never costs a body |
 | `wav_read` | a WAV file | at most 1 s of samples or an error; accepted samples survive writing and reading again bit for bit |
 | `demodulate` | where a symbol starts, samples of any value | four half bytes for each symbol, confidences within their range; an error if the samples end too early |
 | `detect` | how much silence comes first, samples of any value | a chirp that is found lies inside the recording and reaches the threshold |

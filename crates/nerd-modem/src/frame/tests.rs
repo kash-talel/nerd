@@ -1,5 +1,6 @@
 //! The worked example of the Air Book, round trips, and headers that no honest sender makes.
 
+use nerd_channel::presets::laptop_to_laptop_1m;
 use nerd_channel::{Awgn, Channel, Gain};
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
@@ -314,6 +315,194 @@ fn round_trip_through_noise_at_several_snrs() {
         let decoded = decode_body(&header, &listen(HEADER_SYMBOLS, header.body_symbols())).unwrap();
         println!("{snr_db} dB: {:?}", decoded.stats);
         assert_eq!(decoded.body, body, "{snr_db} dB");
+    }
+}
+
+#[test]
+fn doubts_follow_the_less_certain_half() {
+    let doubts_of = |confidence| {
+        let nibbles = [0; 4];
+        doubts(
+            &SoftSymbol {
+                nibbles,
+                confidence,
+            },
+            3.0,
+        )
+    };
+    assert_eq!(doubts_of([3.0, 1e6, 1e6, 3.0]), [0, 0]);
+    assert_eq!(doubts_of([1.0, 1e6, 1e6, 2.0]), [255, 128]);
+    assert_eq!(doubts_of([1e6, 1.0, 2.0, 1e6]), [255, 128]);
+    // Just below the threshold is a doubt, too.
+    assert_eq!(doubts_of([2.999_999, 9.0, 9.0, 9.0]), [1, 0]);
+    // The demodulator makes none of these, but the field is public.
+    assert_eq!(doubts_of([f64::NAN, 9.0, 9.0, f64::NAN]), [255, 255]);
+    assert_eq!(
+        doubts_of([f64::NEG_INFINITY, 9.0, 0.0, f64::INFINITY]),
+        [255, 255]
+    );
+    assert_eq!(doubts_of([f64::INFINITY; 4]), [0, 0]);
+}
+
+/// Four wrong bytes in one codeword are two more than its code can find, but not more than it can fill in.
+#[test]
+fn bytes_with_a_low_confidence_become_erasures() {
+    let mut symbols = heard(&EXAMPLE_BYTES);
+    let header = decode_header(&symbols[..HEADER_SYMBOLS], &AUDIBLE).unwrap();
+    let area = &mut symbols[HEADER_SYMBOLS..];
+    for (symbol, band) in [(1, 0), (4, 1), (7, 2), (11, 3)] {
+        area[symbol].nibbles[band] ^= 0x5;
+    }
+    assert_eq!(
+        decode_body(&header, area),
+        Err(FrameError::BodyUncorrectable)
+    );
+    for (symbol, band) in [(1, 0), (4, 1), (7, 2), (11, 3)] {
+        area[symbol].confidence[band] = 1.1;
+    }
+    assert_eq!(decode_body(&header, area).unwrap().body, b"hello nerd");
+}
+
+/// With any damage, repairable or not.
+#[test]
+fn without_a_low_confidence_nothing_changes() {
+    let body = random_body(142);
+    let sent = sent(Kind::M2, &body);
+    let header = decode_header(&heard(&sent[..32]), &AUDIBLE).unwrap();
+    let mut rng = ChaCha8Rng::seed_from_u64(NOISE_SEED);
+    let (mut recovered, mut lost) = (0, 0);
+    for damage in 0..60 {
+        let mut air = sent[32..].to_vec();
+        for _ in 0..damage {
+            let place = rng.next_u32() as usize % air.len();
+            air[place] ^= 0x5A;
+        }
+        let mut symbols = heard(&air);
+        for symbol in &mut symbols {
+            symbol.confidence = [CONFIDENT; 4];
+        }
+        let errors_only = circ::decode(&air, &vec![0; air.len()], body.len());
+        *(if errors_only.is_ok() {
+            &mut recovered
+        } else {
+            &mut lost
+        }) += 1;
+        assert_eq!(
+            decode_body(&header, &symbols),
+            errors_only.map_err(|_| FrameError::BodyUncorrectable),
+            "{damage}"
+        );
+    }
+    assert!(recovered >= 10 && lost >= 10, "{recovered} {lost}");
+}
+
+/// The thresholds to compare. No confidence is below 1, so the first one means errors only.
+const THRESHOLDS: [f64; 11] = [
+    1.0, 1.1, 1.2, 1.5, 2.0, CONFIDENT, 5.0, 7.0, 10.0, 30.0, 100.0,
+];
+
+/// A channel for a seed, and the length of the bodies that are sent through it.
+type Setup = (&'static str, fn(u64) -> Channel, usize);
+
+const WHITE_NOISE: Setup = (
+    "white noise at -13 dB",
+    |seed| {
+        Channel::new(seed)
+            .then(Gain { db: -20.0 })
+            .then(Awgn { snr_db: -13.0 })
+    },
+    142,
+);
+
+/// The preset and then more noise, because its own 25 dB cost only few bodies.
+const NOISY_LAPTOPS: Setup = (
+    "laptop_to_laptop_1m with noise at -10 dB",
+    |seed| {
+        laptop_to_laptop_1m(seed)
+            .then(Gain { db: -20.0 })
+            .then(Awgn { snr_db: -10.0 })
+    },
+    142,
+);
+
+/// The preset as it is, with the length of an M1.
+const LAPTOPS: Setup = ("laptop_to_laptop_1m", laptop_to_laptop_1m, 48);
+
+/// Sends `frames` messages, each through the channel of its own seed, and counts for each of the
+/// [`THRESHOLDS`] how many bodies arrive. The decoders all get the same symbols.
+fn bodies_received((name, channel, len): Setup, frames: u64) -> [usize; THRESHOLDS.len()] {
+    let detector = Detector::new(&AUDIBLE);
+    let body = random_body(len);
+    let symbols = encode_frame(Kind::M2, &AUDIBLE, &body).unwrap();
+    let message = sound(&symbols, &AUDIBLE);
+    let (mut right, mut wrong) = ([0; THRESHOLDS.len()], [0; THRESHOLDS.len()]);
+    let mut headers = 0;
+    for seed in 0..frames {
+        let recording = channel(seed).run(&message);
+        let Some(chirp) = detector.detect(&recording) else {
+            continue;
+        };
+        let starts: Vec<usize> = (0..symbols.len())
+            .map(|s| chirp.sample_index + 12_000 + 2_400 * s)
+            .collect();
+        let Ok(heard) = demodulate(&recording, &starts, &AUDIBLE) else {
+            continue;
+        };
+        let (first, rest) = heard.split_at(HEADER_SYMBOLS);
+        let Ok(header) = decode_header(first, &AUDIBLE) else {
+            continue;
+        };
+        headers += 1;
+        for (i, threshold) in THRESHOLDS.into_iter().enumerate() {
+            match decode_body_with(&header, rest, threshold) {
+                Ok(decoded) if decoded.body == body => right[i] += 1,
+                Ok(_) => wrong[i] += 1,
+                Err(_) => {}
+            }
+        }
+    }
+    println!("{name}, {len} bytes: {headers} headers of {frames}");
+    for ((threshold, right), wrong) in THRESHOLDS.iter().zip(right).zip(wrong) {
+        println!("threshold {threshold:5}: {right} bodies, {wrong} wrong ones");
+    }
+    right
+}
+
+/// The chosen threshold must beat errors only, and be about as good as any other.
+fn assert_erasures_help(setup: Setup, frames: u64) {
+    let received = bodies_received(setup, frames);
+    let chosen = THRESHOLDS.iter().position(|&t| t == CONFIDENT).unwrap();
+    let best = received.into_iter().max().unwrap();
+    assert!(received[chosen] > received[0], "{received:?}");
+    assert!(
+        best - received[chosen] <= frames as usize / 20,
+        "{received:?}"
+    );
+}
+
+#[test]
+fn erasures_help_in_white_noise() {
+    assert_erasures_help(WHITE_NOISE, 100);
+}
+
+#[test]
+fn erasures_help_between_noisy_laptops() {
+    assert_erasures_help(NOISY_LAPTOPS, 100);
+}
+
+/// Errors only loses 1 body in 200 here, so this needs more frames.
+#[test]
+fn erasures_help_between_laptops() {
+    assert_erasures_help(LAPTOPS, 200);
+}
+
+/// The numbers in `docs/learn/12-erasures-and-interleaving.md`, which take some minutes:
+/// `cargo test -p nerd-modem erasures_in_practice -- --ignored --nocapture --test-threads 1`
+#[test]
+#[ignore = "slow: 1000 frames for each channel"]
+fn erasures_in_practice() {
+    for setup in [WHITE_NOISE, NOISY_LAPTOPS, LAPTOPS] {
+        assert_erasures_help(setup, 1_000);
     }
 }
 

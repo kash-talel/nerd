@@ -7,6 +7,8 @@ is about making its work easier.
   bytes are bad.
 - **[Part 2](#part-2-interleaving)** is about interleaving: how the order of the bytes turns one long
   noise into small damage in many places, and how two codes work together.
+- **[Erasures in practice](#erasures-in-practice)** joins them with the receiver's ear and measures the
+  gain.
 
 The code for part 1 is `decode_with_erasures` in [`rs.rs`](../../crates/nerd-fec/src/rs.rs). Part 2 is
 in [`interleave.rs`](../../crates/nerd-fec/src/interleave.rs) and
@@ -418,3 +420,87 @@ apart in the message.
 **5. C1 is given 3 wrong bytes and finds a different codeword that fits. What happens?**
 This is the miscorrection of chapter 11. C1 reports success and marks nothing, so C2 has to find the
 wrong bytes without help. If it cannot, the body is refused, or the encryption layer rejects it.
+
+# Erasures in practice
+
+So far somebody simply *told* the decoder which bytes are bad. In a real transfer that is the
+demodulator. For every half byte it reports a **confidence**: how many times more power the loudest tone
+had than the second loudest ([chapter 31](31-goertzel.md#soft-decisions-how-sure-are-we)). 1 is a pure
+guess.
+
+## From confidence to doubt
+
+A byte is two half bytes from two neighbouring sub-bands. If one half is wrong, the byte is wrong. So
+the less certain half decides:
+
+| Half bytes | Lower one | Doubt |
+|---|---:|---|
+| 40 and 25 | 25 | 0: trusted |
+| 40 and 2 | 2 | 128: doubtful |
+| 1 and 1000 | 1 | 255: as doubtful as it gets |
+
+Below a **threshold** of 3 the byte is doubtful, and the doubt grows as the confidence falls. The order
+matters, because C1 can use at most 4 marks in a codeword. If more bytes are doubtful, the worst ones
+come first. The code is `doubts` in [`frame.rs`](../../crates/nerd-modem/src/frame.rs). What the decoder does
+with the doubts is described [above](#in-the-code-both-codes-together).
+
+## Choosing the threshold
+
+With a low threshold, wrong bytes stay unmarked. With a high one, many good bytes are marked too. We did
+not guess, but sent 1000 messages through each of three simulated channels, and decoded the same
+recordings with every threshold:
+
+- **Noise:** white noise at -13 dB SNR, bodies of 142 bytes.
+- **Noisy laptops:** the preset `laptop_to_laptop_1m` with extra noise at -10 dB, bodies of 142 bytes.
+- **Laptops:** the same preset as it is, bodies of 48 bytes, like an M1.
+
+Bodies that arrived, of 1000:
+
+| Threshold | Noise | Noisy laptops | Laptops |
+|---:|---:|---:|---:|
+| none (errors only) | 499 | 397 | 995 |
+| 1.1 | 558 | 425 | 995 |
+| 1.2 | 590 | 456 | 995 |
+| 1.5 | 609 | 492 | 999 |
+| 2 | 608 | 496 | 1000 |
+| **3** | **607** | **493** | **1000** |
+| 5 | 609 | 493 | 1000 |
+| 7 | 611 | 491 | 1000 |
+| 10 | 610 | 492 | 1000 |
+| 30 | 611 | 491 | 1000 |
+| 100 | 562 | 487 | 1000 |
+
+The curve rises quickly and is then flat: from 2 to 30 the differences are only luck. It is flat because the
+decoder sorts the doubts. Marking too many bytes does little harm if the worst ones are used first. We
+took 3, which is on the flat part and far below 13, the lowest confidence without any noise. So in a clean
+recording no byte is doubted, and the result is the same as without this step.
+
+## What it gains, and what it costs
+
+At the same noise, **about 110 more of 1000 bodies arrive in white noise, and about 100 more between noisy
+laptops**. In the normal use the 5 lost messages of 1000 become none. But it is no miracle: in white noise
+at -14 dB, 1 dB more noise than in the table, no body arrived with or without erasures.
+
+The price is the one from part 1: marks use up the parity that checks the repair. In the noisy channels
+12 to 16 of the 1000 bodies came out *wrong* with threshold 3, compared with 1 to 4 for errors only. The extra
+ones would have been lost anyway, and the encryption layer rejects them. That is one more reason why a
+decoded body is never trusted.
+
+To repeat the measurement (it takes some minutes):
+
+```sh
+cargo test -p nerd-modem erasures_in_practice -- --ignored --nocapture
+```
+
+## Check yourself: erasures in practice
+
+**1. The half bytes of a byte have the confidences 1.3 and 500. Is the byte doubtful?**
+Yes. The lower one counts, and 1.3 is below 3.
+
+**2. Why not mark every byte whose confidence is not perfect?**
+C1 has room for 4 marks per codeword. Each mark on a good byte takes the place of a bad one, or of the
+parity that would have found an error.
+
+**3. Somebody plays a loud wrong tone. Does the confidence help?**
+No. The wrong tone is clearly the loudest, so the confidence is high. Such a byte is an ordinary
+error, and it costs two parity bytes.

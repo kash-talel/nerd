@@ -103,6 +103,10 @@ The body can fail in three ways: the sound ends too early, there is too much dam
 last block are not zeros. In each case the caller gets the error `BodyUncorrectable` and nothing else: no "first
 half", and no bytes in the error. Such bytes would be tempting to print or log, and nobody has checked them.
 
+Before it gives up, `decode_body` tries again with the least certain bytes marked as erasures
+([chapter 12](12-erasures-and-interleaving.md#erasures-in-practice)). The header does not need that: in the
+tests with more and more noise, bodies were lost long before headers.
+
 And if everything passes? Then the message arrived as *somebody* sent it. Reed-Solomon repairs damage; it does
 not know who is speaking. That is the job of the encryption, in chapters 41 and 42.
 

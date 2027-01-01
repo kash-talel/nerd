@@ -141,8 +141,8 @@ right one has the higher confidence. If the confidence were useless, it would be
 
 That is what the error correction needs. A byte that is known to be doubtful can be marked as an **erasure**,
 which costs half as much to repair as an error in an unknown place
-([chapter 12](12-erasures-and-interleaving.md)). The marks are set by
-[#31](https://github.com/kash-talel/nerd/issues/31).
+([chapter 12](12-erasures-and-interleaving.md)). That chapter also
+[measures the gain](12-erasures-and-interleaving.md#erasures-in-practice).
 
 The confidence is a hint and no proof. Somebody who plays a louder tone into the room gets a high confidence
 for it. Only the cryptography decides whether to trust a message.

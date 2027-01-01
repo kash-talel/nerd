@@ -85,7 +85,8 @@ impl<'a> Area<'a> {
 }
 
 /// The input of `frame`: the 8 data bytes of a header, then the received bytes of the program area. The
-/// target also reads those as a header.
+/// target also reads those as a header. Bytes after the end of the program area say how sure the receiver
+/// is of its half bytes; see [`unsure`].
 pub struct Frame<'a> {
     pub data: [u8; 8],
     pub area: &'a [u8],
@@ -113,6 +114,20 @@ pub fn heard(bytes: &[u8]) -> Vec<SoftSymbol> {
             confidence: [10.0; 4],
         })
         .collect()
+}
+
+/// Gives the half bytes of `symbols` the confidences that `bytes` stand for, one each: 0 is a clear one, 255
+/// is not a number, and the others are 1/32 to 8. Half bytes without an entry keep theirs.
+pub fn unsure(mut symbols: Vec<SoftSymbol>, bytes: &[u8]) -> Vec<SoftSymbol> {
+    let confidences = symbols.iter_mut().flat_map(|s| &mut s.confidence);
+    for (confidence, &byte) in confidences.zip(bytes) {
+        *confidence = match byte {
+            0 => 10.0,
+            255 => f64::NAN,
+            _ => f64::from(byte) / 32.0,
+        };
+    }
+    symbols
 }
 
 /// The input of `demodulate`, `detect` and `receiver_audio`: a number (two bytes, low first), then the bits
