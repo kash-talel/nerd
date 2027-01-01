@@ -717,8 +717,10 @@ mod tests {
             }
             if let Ok(without) = without {
                 prop_assert!(with.is_ok());
-                if let Ok(with) = with && with != without {
-                    prop_assert!(distance(&with, &air) < distance(&without, &air));
+                if let Ok(with) = with {
+                    prop_assert!(
+                        with == without || distance(&with, &air) < distance(&without, &air)
+                    );
                 }
             }
         }
