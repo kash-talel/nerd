@@ -1,11 +1,12 @@
 //! Any symbols: a header is accepted exactly if every field is valid, and never asks for more than the
-//! cap. A body has the length that the header says, or there is an error.
+//! cap. A body has the length that the header says, or there is an error. Doubts
+//! never change a body that can be recovered without them.
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use nerd_fec::{circ, header};
-use nerd_fuzz::{Frame, heard};
+use nerd_fuzz::{Frame, heard, unsure};
 use nerd_modem::demodulate::SoftSymbol;
 use nerd_modem::frame::{FrameError, HEADER_SYMBOLS, decode_body, decode_header, encode_frame};
 use nerd_modem::profile::Profile;
@@ -46,14 +47,23 @@ fn check(symbols: &[SoftSymbol], area: &[u8]) -> bool {
     let received = heard(area);
     let result = decode_body(&header, &received);
     assert!(result.is_err() || received.len() == header.body_symbols());
+    let area_len = 2 * header.body_symbols();
+    let confidences = area.get(area_len..).unwrap_or_default();
     let mut area = area.to_vec();
-    area.resize(2 * header.body_symbols(), 0);
-    match decode_body(&header, &heard(&area)) {
-        Ok(body) => {
-            assert_eq!(body.body.len(), header.body_len());
-            assert!(encode_frame(header.kind(), &PROFILE, &body.body).is_ok());
+    area.resize(area_len, 0);
+    let sure = decode_body(&header, &heard(&area));
+    let doubted = decode_body(&header, &unsure(heard(&area), confidences));
+    for result in [&sure, &doubted] {
+        match result {
+            Ok(body) => {
+                assert_eq!(body.body.len(), header.body_len());
+                assert!(encode_frame(header.kind(), &PROFILE, &body.body).is_ok());
+            }
+            Err(error) => assert_eq!(*error, FrameError::BodyUncorrectable),
         }
-        Err(error) => assert_eq!(error, FrameError::BodyUncorrectable),
+    }
+    if sure.is_ok() {
+        assert_eq!(doubted, sure);
     }
     true
 }

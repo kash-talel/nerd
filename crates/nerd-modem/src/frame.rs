@@ -58,6 +58,12 @@ const MAGIC: [u8; 2] = [0x6E, 0x64];
 /// The flags byte. All of its bits are reserved.
 const FLAGS: u8 = 0;
 
+/// A half byte with at least this [confidence](SoftSymbol::confidence) is trusted.
+///
+/// Anything from 2 to 10 works about equally well, as `docs/learn/12-erasures-and-interleaving.md` shows.
+/// Without noise the confidence is 13 or more, so nothing is doubted there.
+const CONFIDENT: f64 = 3.0;
+
 /// What a message is. The bodies are defined in `docs/spec/protocol.md`, which also says how long each
 /// one may be; this module does not check that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -192,7 +198,10 @@ pub fn sound(symbols: &[Symbol], profile: &Profile) -> Vec<f32> {
 ///
 /// The checks are those of the Air Book, section 7.2, in the same order, and the first one that fails is
 /// the error. Nothing is allocated or awaited because of the length in the header before it has passed
-/// the last check. The [confidence](SoftSymbol::confidence) is not used yet (#31).
+/// the last check.
+///
+/// The [confidence](SoftSymbol::confidence) is not used: where noise starts to cost headers, bodies are
+/// lost long before. So it would only make it easier to take a noise for a header.
 ///
 /// # Errors
 ///
@@ -237,21 +246,49 @@ pub fn decode_header(symbols: &[SoftSymbol], profile: &Profile) -> Result<Header
 
 /// Recovers the body from the [`Header::body_symbols`] symbols after the header.
 ///
-/// The body is complete or there is none: an error does not tell how much could be read. The
-/// [confidence](SoftSymbol::confidence) is not used yet (#31).
+/// The body is complete or there is none: an error does not tell how much could be read.
+///
+/// If the body cannot be recovered otherwise, the bytes with the lowest
+/// [confidence](SoftSymbol::confidence) are tried as erasures; see [`circ::decode`].
 ///
 /// # Errors
 ///
 /// [`FrameError::BodyUncorrectable`] if there is too much damage, if the padding after the body is not
 /// zero, or if `symbols` has another length than [`Header::body_symbols`].
 pub fn decode_body(header: &Header, symbols: &[SoftSymbol]) -> Result<Body, FrameError> {
+    decode_body_with(header, symbols, CONFIDENT)
+}
+
+/// [`decode_body`] with any threshold instead of [`CONFIDENT`], so that a test can compare them.
+fn decode_body_with(
+    header: &Header,
+    symbols: &[SoftSymbol],
+    threshold: f64,
+) -> Result<Body, FrameError> {
     // Before anything is allocated for them.
     if symbols.len() != header.body_symbols {
         return Err(FrameError::BodyUncorrectable);
     }
     let air: Vec<u8> = symbols.iter().flat_map(SoftSymbol::bytes).collect();
-    let no_doubt = vec![0; air.len()];
-    circ::decode(&air, &no_doubt, header.body_len).map_err(|_| FrameError::BodyUncorrectable)
+    let doubt: Vec<u8> = symbols.iter().flat_map(|s| doubts(s, threshold)).collect();
+    circ::decode(&air, &doubt, header.body_len).map_err(|_| FrameError::BodyUncorrectable)
+}
+
+/// How doubtful each byte of a symbol is, as [`circ::decode`] wants it: 0 if both of its half bytes reach
+/// the `threshold`, and otherwise 1 to 255, higher for a lower [confidence](SoftSymbol::confidence).
+///
+/// A byte is wrong as soon as one half is, so the less certain half counts.
+fn doubts(symbol: &SoftSymbol, threshold: f64) -> [u8; SYMBOL_BYTES] {
+    // No confidence is below 1. `max` also turns a value that is not a number into 1, the highest doubt.
+    let [a, b, c, d] = symbol.confidence.map(|confidence| confidence.max(1.0));
+    [a.min(b), c.min(d)].map(|confidence| {
+        if confidence >= threshold {
+            0
+        } else {
+            // So the threshold is above 1. The conversion rounds down, and cannot leave 1 to 255.
+            (1.0 + 254.0 * (threshold - confidence) / (threshold - 1.0)) as u8
+        }
+    })
 }
 
 #[cfg(test)]
