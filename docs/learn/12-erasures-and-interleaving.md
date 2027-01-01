@@ -391,9 +391,9 @@ assert_eq!(decoded.stats.c1_corrected, 4);
 - **The statistics** say how many bytes C1 repaired, how many codewords it gave up on, and how many
   bytes C2 repaired. They show how close a transfer was to failing.
 - **Doubts** are the hints of the demodulator, one number per byte, where 0 means "sure". The decoder
-  first tries without them, so a wrong hint can never lose a body that would have been fine without
-  it. Only if that fails does it erase the most doubtful bytes in each codeword that C1 cannot repair:
-  first 2, then 4. With 2 erasures C1 can still repair one error that nobody doubted, and it
+  first tries without them. If that fails, or may be wrong
+  ([a second opinion](#a-second-opinion-for-short-bodies)), it erases the most doubtful bytes in each
+  codeword that C1 cannot repair: first 2, then 4. With 2 erasures C1 can still repair one error that nobody doubted, and it
   still notices most of its failures. With 4 it accepts everything. So a codeword with more than 4
   doubtful bytes is first left to C2, and gets 4 erasures only in the very last try.
 - **How we know it is right.** A test calculates the burst capacity from the parameters of C1. For every
@@ -459,16 +459,16 @@ Bodies that arrived, of 1000:
 | Threshold | Noise | Noisy laptops | Laptops |
 |---:|---:|---:|---:|
 | none (errors only) | 499 | 397 | 995 |
-| 1.1 | 558 | 425 | 995 |
-| 1.2 | 590 | 456 | 995 |
-| 1.5 | 609 | 492 | 999 |
-| 2 | 608 | 496 | 1000 |
-| **3** | **607** | **493** | **1000** |
-| 5 | 609 | 493 | 1000 |
-| 7 | 611 | 491 | 1000 |
-| 10 | 610 | 492 | 1000 |
-| 30 | 611 | 491 | 1000 |
-| 100 | 562 | 487 | 1000 |
+| 1.1 | 559 | 425 | 995 |
+| 1.2 | 591 | 456 | 995 |
+| 1.5 | 610 | 492 | 999 |
+| 2 | 609 | 496 | 1000 |
+| **3** | **608** | **493** | **1000** |
+| 5 | 610 | 493 | 1000 |
+| 7 | 612 | 491 | 1000 |
+| 10 | 611 | 492 | 1000 |
+| 30 | 612 | 491 | 1000 |
+| 100 | 564 | 487 | 1000 |
 
 The curve rises quickly and is then flat: from 2 to 30 the differences are only luck. It is flat because the
 decoder sorts the doubts. Marking too many bytes does little harm if the worst ones are used first. We
@@ -482,7 +482,7 @@ laptops**. In the normal use the 5 lost messages of 1000 become none. But it is 
 at -14 dB, 1 dB more noise than in the table, no body arrived with or without erasures.
 
 The price is the one from part 1: marks use up the parity that checks the repair. In the noisy channels
-12 to 16 of the 1000 bodies came out *wrong* with threshold 3, compared with 1 to 4 for errors only. The extra
+12 to 15 of the 1000 bodies came out *wrong* with threshold 3, compared with 1 to 4 for errors only. The extra
 ones would have been lost anyway, and the encryption layer rejects them. That is one more reason why a
 decoded body is never trusted.
 
@@ -491,6 +491,27 @@ To repeat the measurement (it takes some minutes):
 ```sh
 cargo test -p nerd-modem erasures_in_practice -- --ignored --nocapture
 ```
+
+## A second opinion for short bodies
+
+In a body of fewer than 7 codewords, one failed C1 codeword puts more than 4 marks into a C2 codeword,
+and C2 has to ignore them. It then looks for up to 2 errors in each of its codewords, without knowing
+that a codeword of C1 was lost. With more than 2 wrong bytes, it can find a body that was never sent,
+and report success.
+
+We saw this between two simulated laptops: C1 gave up on a codeword with 3 wrong bytes, and C2
+delivered a body with 5 wrong bytes. It is rare: we saw it 2 times in 24 000 simulated transfers of 48
+and 84 bytes. The demodulator had doubted all 3 wrong bytes of the lost codeword, so a
+try with erasures repairs them in C1.
+
+So in this case the decoder does not stop at the first body. It also makes the tries with erasures,
+encodes every body it gets as the sender would have done, and counts the bytes that differ from what
+arrived. The body with the fewest differences wins. The body that was really sent differs only in the
+bytes that the channel damaged. A wrong one also differs wherever its own bytes and parity differ from
+the true ones, so it is further away. Here it was 5 differences against 16.
+
+This makes a wrong body rarer, not impossible: the demodulator can be sure of a wrong byte, and then no
+try finds the true body. The encryption layer still has the last word.
 
 ## Check yourself: erasures in practice
 

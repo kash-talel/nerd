@@ -245,6 +245,15 @@ fn every_preset_is_tested_and_succeeds_every_time_at_its_usual_conditions() {
     }
 }
 
+/// In this trial the steps of the Air Book give a wrong body, and only the doubts of the demodulator
+/// lead to the sent one.
+#[test]
+fn doubts_outvote_a_wrong_body_between_laptops() {
+    let row = row("laptop_to_laptop_1m", 25.0, 100.0, 84, 100);
+    let (events, delivered) = trial(&mut Receiver::new(&Profile::AUDIBLE), &row, 17);
+    assert!(delivered, "{events:?}");
+}
+
 /// Runs the trial that `NERD_LOOPBACK_TRIAL` names, and does nothing without it.
 #[test]
 fn one_trial() {

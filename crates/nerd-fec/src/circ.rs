@@ -3,8 +3,8 @@
 //!
 //! The sender applies the outer code C2, the interleaver, the inner code C1 and the transmission
 //! order. The receiver goes back the same way. When C1 cannot repair a codeword, all of its bytes
-//! become erasures for C2. The ideas are explained in `docs/learn/12-erasures-and-interleaving.md`,
-//! part 2.
+//! become erasures for C2. [`decode`] also uses what the demodulator knows. The ideas are explained in
+//! `docs/learn/12-erasures-and-interleaving.md`, part 2.
 //!
 //! ```
 //! use nerd_fec::circ;
@@ -106,10 +106,14 @@ pub fn encode(body: &[u8]) -> Result<Vec<u8>, BodyTooLong> {
 /// Recovers a body of `body_len` bytes from the bytes that arrived.
 ///
 /// `doubt` says for each byte of `air` how unsure the demodulator was: 0 for a byte that it trusts,
-/// and a higher number for a byte that is more likely to be wrong. Doubts never cost a body that can
-/// be recovered without them: they are looked at only if that fails, and then only in codewords that
-/// C1 cannot repair by itself, where the most doubtful bytes become erasures. A few tries with more
-/// and more erasures follow, and the first one that gives a valid body counts.
+/// and a higher number for a byte that is more likely to be wrong. The steps of the Air Book come
+/// first and do not look at it. If they fail, a few tries follow that erase the most doubtful bytes in
+/// codewords that C1 cannot repair by itself, with more and more erasures, and the first one that
+/// gives a valid body counts.
+///
+/// The steps can also give a wrong body, above all if C2 had to ignore the marks of C1, which happens
+/// in short bodies. Then the same tries run although the steps succeeded, and the body that was sent
+/// with the fewest bytes different from `air` counts. On a tie, that is the one of the steps.
 ///
 /// The work and the memory are bounded by [`MAX_BODY_LEN`], whatever the arguments are.
 ///
@@ -131,30 +135,48 @@ pub fn decode(air: &[u8], doubt: &[u8], body_len: usize) -> Result<Decoded, Deco
         few_doubts: 0,
         many_doubts: 0,
     };
-    // These are exactly the steps of the Air Book. Going first, they make sure that a wrong doubt
-    // never costs a body that they can recover.
-    let mut result = decode_words(words.clone(), &doubt, no_marks, body_len);
+    // These are exactly the steps of the Air Book.
+    let (mut best, marks_ignored) = decode_words(words.clone(), &doubt, no_marks, body_len);
     if doubt.iter().all(|&d| d == 0) {
-        return result;
+        return best;
     }
+    // C2 did not hear from C1 that a codeword was lost, so it may have "repaired" the body into
+    // another one. Such a body is further from what arrived than the one that was sent.
+    let compare = best.is_ok() && marks_ignored;
     for marks in TRIES_WITH_DOUBTS {
-        if result.is_ok() {
+        if best.is_ok() && !compare {
             break;
         }
-        result = decode_words(words.clone(), &doubt, marks, body_len);
+        let (next, _) = decode_words(words.clone(), &doubt, marks, body_len);
+        best = match (best, next) {
+            (Ok(best), Ok(next)) if distance(&next, air) < distance(&best, air) => Ok(next),
+            (Ok(best), _) => Ok(best),
+            (Err(_), next) => next,
+        };
     }
-    result
+    best
+}
+
+/// The number of bytes in which `air` differs from the program area that sends this body.
+fn distance(decoded: &Decoded, air: &[u8]) -> usize {
+    encode(&decoded.body).map_or(usize::MAX, |sent| {
+        sent.iter()
+            .zip(air)
+            .filter(|(sent, got)| sent != got)
+            .count()
+    })
 }
 
 /// Steps 2 to 6 of the Air Book, section 7.3. `words` holds the C1 codewords one after the other, and
-/// `doubt` belongs to them byte by byte.
+/// `doubt` belongs to them byte by byte. The second value says whether C2 had to ignore marks.
 fn decode_words(
     mut words: Vec<u8>,
     doubt: &[u8],
     marks: Marks,
     body_len: usize,
-) -> Result<Decoded, DecodeError> {
+) -> (Result<Decoded, DecodeError>, bool) {
     let mut stats = Stats::default();
+    let mut marks_ignored = false;
 
     let inner_code = c1();
     let mut interleaved = Vec::with_capacity(words.len());
@@ -188,6 +210,7 @@ fn decode_words(
         // More marks than C2 can use. Perhaps only a few of the marked bytes are really wrong.
         if erasures.len() > C2_PARITY_LEN {
             erasures.clear();
+            marks_ignored = true;
         }
         match outer_code.decode_with_erasures(word, &erasures) {
             Ok(corrected) => stats.c2_corrected += corrected.errors + corrected.erasures,
@@ -198,10 +221,10 @@ fn decode_words(
 
     let padding_is_zero = body.iter().skip(body_len).all(|&byte| byte == 0);
     if !all_decoded || !padding_is_zero {
-        return Err(DecodeError::Uncorrectable(stats));
+        return (Err(DecodeError::Uncorrectable(stats)), marks_ignored);
     }
     body.truncate(body_len);
-    Ok(Decoded { body, stats })
+    (Ok(Decoded { body, stats }), marks_ignored)
 }
 
 /// The indices of the bytes with the highest doubt: as many as `marks` allows, and none with doubt 0.
@@ -243,7 +266,8 @@ pub struct Decoded {
     pub stats: Stats,
 }
 
-/// How much the two codes had to repair. If the doubts were needed, only the last try counts.
+/// How much the two codes had to repair. If the doubts were used, these are the numbers of the try that
+/// gave the body, or of the last try if none did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     /// The number of bytes that C1 changed.
@@ -603,6 +627,42 @@ mod tests {
         assert_eq!(decoded.stats.c1_failed, 2);
     }
 
+    /// The damage of a trial of the loopback suite between two laptops. Without the doubts, C1 gives
+    /// up on one codeword, C2 has to ignore its marks and "repairs" the body into another one.
+    #[test]
+    fn doubts_replace_a_wrong_body_of_the_air_book_steps() {
+        let body = body(84);
+        let mut air = encode(&body).unwrap();
+        let mut doubt = trusted(&air);
+        for (index, error, d) in [
+            (8, 0x0F, 252),
+            (40, 0x0A, 237),
+            (72, 0x02, 187),
+            (60, 0x08, 206),
+            (84, 0x0C, 217),
+            // Doubted although they are right.
+            (12, 0, 8),
+            (124, 0, 3),
+            (127, 0, 60),
+        ] {
+            air[index] ^= error;
+            doubt[index] = d;
+        }
+        let without = decode(&air, &trusted(&air), 84).unwrap();
+        assert_ne!(without.body, body);
+
+        let with = decode(&air, &doubt, 84).unwrap();
+        assert_eq!(with.body, body);
+        assert_eq!(
+            with.stats,
+            Stats {
+                c1_corrected: 5,
+                ..Stats::default()
+            }
+        );
+        assert!(distance(&with, &air) < distance(&without, &air));
+    }
+
     /// Bytes from the air that are close to a codeword or far from all of them, with any doubts.
     fn received() -> impl Strategy<Value = (usize, Vec<u8>, Vec<u8>)> {
         (0..=MAX_BODY_LEN).prop_flat_map(|len| {
@@ -647,14 +707,19 @@ mod tests {
         }
 
         #[test]
-        fn any_input_is_handled_and_doubts_never_hurt((len, air, doubt) in received()) {
+        fn any_input_is_handled_and_doubts_only_bring_a_nearer_body(
+            (len, air, doubt) in received(),
+        ) {
             let without = decode(&air, &trusted(&air), len);
             let with = decode(&air, &doubt, len);
             if let Ok(decoded) = &with {
                 prop_assert_eq!(decoded.body.len(), len);
             }
-            if without.is_ok() {
-                prop_assert_eq!(with, without);
+            if let Ok(without) = without {
+                prop_assert!(with.is_ok());
+                if let Ok(with) = with && with != without {
+                    prop_assert!(distance(&with, &air) < distance(&without, &air));
+                }
             }
         }
     }

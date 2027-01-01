@@ -254,7 +254,10 @@ Check 7 MUST pass **before** any allocation, loop bound or waiting time is deriv
 6. Output the first L bytes.
 
 The receiver MAY also mark bytes as erasures for C1 or the header code when the demodulator was not
-confident. It MAY decode more strongly than these steps, but not less.
+confident. It MAY decode more strongly than these steps, but not less. In particular, if step 4
+ignored marks, the body that the steps give may be a wrong one. A receiver that then finds another
+body by marking bytes MAY output that one instead, if encoding it gives a program area that differs
+from the received one in fewer bytes.
 
 *Note:* with f = n − k erasures, Reed-Solomon always finds *some* codeword, so success then proves
 nothing.
