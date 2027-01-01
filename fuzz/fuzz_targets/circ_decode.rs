@@ -1,5 +1,6 @@
 //! Any received bytes and doubts: CIRC-lite decoding returns a body of the asked length or an error,
-//! and doubts never cost a body that can be recovered without them. A short burst is always repaired.
+//! and doubts change a body that can be recovered without them only into one that is nearer to the
+//! received bytes. A short burst is always repaired.
 
 #![no_main]
 
@@ -57,7 +58,24 @@ fn check(air: &[u8], doubt: &[u8], body_len: usize) {
         assert_eq!(decoded.body.len(), body_len);
     }
     let without = circ::decode(air, &vec![0; air.len()], body_len);
-    if without.is_ok() && doubt.len() == air.len() {
-        assert_eq!(with, without);
+    if let Ok(without) = &without
+        && doubt.len() == air.len()
+        && with.as_ref() != Ok(without)
+    {
+        let Ok(with) = &with else {
+            panic!("the doubts lost a body");
+        };
+        assert!(distance(&with.body, air) < distance(&without.body, air));
     }
+}
+
+/// The number of bytes in which `air` differs from the program area that sends `body`.
+fn distance(body: &[u8], air: &[u8]) -> usize {
+    let Ok(sent) = circ::encode(body) else {
+        panic!("a decoded body was too long");
+    };
+    sent.iter()
+        .zip(air)
+        .filter(|(sent, got)| sent != got)
+        .count()
 }

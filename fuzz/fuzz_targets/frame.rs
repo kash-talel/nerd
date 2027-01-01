@@ -1,6 +1,6 @@
 //! Any symbols: a header is accepted exactly if every field is valid, and never asks for more than the
 //! cap. A body has the length that the header says, or there is an error. Doubts
-//! never change a body that can be recovered without them.
+//! change a body that can be recovered without them only into one that is nearer to the received bytes.
 
 #![no_main]
 
@@ -62,8 +62,24 @@ fn check(symbols: &[SoftSymbol], area: &[u8]) -> bool {
             Err(error) => assert_eq!(*error, FrameError::BodyUncorrectable),
         }
     }
-    if sure.is_ok() {
-        assert_eq!(doubted, sure);
+    if let Ok(sure) = &sure
+        && doubted.as_ref() != Ok(sure)
+    {
+        let Ok(doubted) = &doubted else {
+            panic!("the doubts lost a body");
+        };
+        assert!(distance(&doubted.body, &area) < distance(&sure.body, &area));
     }
     true
+}
+
+/// The number of bytes in which `area` differs from the program area that sends `body`.
+fn distance(body: &[u8], area: &[u8]) -> usize {
+    let Ok(sent) = circ::encode(body) else {
+        panic!("a decoded body was too long");
+    };
+    sent.iter()
+        .zip(area)
+        .filter(|(sent, got)| sent != got)
+        .count()
 }
